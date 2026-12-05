@@ -31,6 +31,7 @@ from .models import (
 )
 from .services.assessment_session import (
     AssessmentSessionService,
+    ConcurrencyConflictError,
     CooldownActiveError,
     EligibilityError,
     InvalidStateTransitionError,
@@ -53,7 +54,7 @@ from .views_readiness import (
     _is_role_active_pilot,
     readiness_feature_required,
 )
-from .views_stage1 import _parse_stage1_post
+from .views_stage1 import _parse_stage1_post, _sanitize_findings_payload
 from .views_stage2 import _sanitize_part_a_payload, _sanitize_part_b_payload
 
 
@@ -189,6 +190,9 @@ def certification_dispatch_view(request, session_uuid):
     if denied:
         return denied
 
+    if session.status == 'CREATED':
+        AssessmentSessionService.accept_policy_and_start(request.user, session.session_uuid)
+        session.refresh_from_db()
     if session.status == 'STAGE_1':
         return redirect('interviews:cert_stage1_workbench', session_uuid=session.session_uuid)
     if session.status == 'STAGE_2':
@@ -221,7 +225,7 @@ def cert_stage1_workbench_view(request, session_uuid):
         return redirect('interviews:cert_result', session_uuid=session.session_uuid)
 
     stage_resp = get_object_or_404(AssessmentStageResponse, session=session, stage_number=1)
-    snap = stage_resp.task_snapshot or {}
+    candidate_task = BlueprintRegistryService.get_candidate_stage_context(stage_resp)
     payload = dict(stage_resp.response_payload or {})
     error_message = None
 
@@ -238,24 +242,20 @@ def cert_stage1_workbench_view(request, session_uuid):
                     payload=submitted,
                 )
                 return redirect('interviews:cert_stage2_workbench', session_uuid=session.session_uuid)
-            except (InvalidStateTransitionError, StageLockedError, ValidationError) as exc:
+            except (InvalidStateTransitionError, StageLockedError, EligibilityError, ValidationError) as exc:
                 error_message = "; ".join(exc.messages) if hasattr(exc, 'messages') else str(exc)
 
     remaining_secs = max(0, int((session.stage_expires_at - timezone.now()).total_seconds())) if session.stage_expires_at else 900
-    numbered_lines = list(enumerate(str(snap.get('artifact_code', '')).splitlines(), start=1))
 
     ctx = {
         **_get_sidebar_context(request.user),
         'session': session,
         'career_path': session.career_path,
-        'task': snap,
-        'numbered_lines': numbered_lines,
+        'task': candidate_task,
         'categories': BlueprintRegistryService.CANDIDATE_ISSUE_CATEGORIES,
         'severities': BlueprintRegistryService.CANDIDATE_SEVERITY_LEVELS,
+        'draft': payload,
         'draft_findings_json': json.dumps(payload.get('findings', [])),
-        'draft_code': payload.get('proposed_fix_code', ''),
-        'draft_test_plan': payload.get('test_plan', ''),
-        'draft_summary': payload.get('overall_summary', ''),
         'remaining_seconds': remaining_secs,
         'error_message': error_message,
         'is_certification': True,
@@ -263,7 +263,7 @@ def cert_stage1_workbench_view(request, session_uuid):
         'custom_draft_url': reverse('interviews:cert_stage1_save_draft', args=[session.session_uuid]),
         'custom_abandon_url': reverse('interviews:cert_abandon', args=[session.session_uuid]),
     }
-    return render(request, 'interviews/stage1_workbench.html', ctx)
+    return render(request, 'interviews/stage1_workbench.html', ctx, status=400 if error_message else 200)
 
 
 @login_required
@@ -274,8 +274,20 @@ def cert_stage1_save_draft_view(request, session_uuid):
     session = get_object_or_404(AssessmentSession, session_uuid=session_uuid)
     denied = _check_cert_session_or_403(request, session)
     if denied:
-        return denied
-    draft_payload = _parse_stage1_post(request)
+        return JsonResponse({'ok': False, 'error': 'Forbidden'}, status=403)
+    if request.content_type and 'application/json' in request.content_type:
+        try:
+            body = json.loads(request.body.decode('utf-8') or '{}')
+        except (ValueError, TypeError):
+            return JsonResponse({'ok': False, 'error': 'Invalid JSON payload.'}, status=400)
+        draft_payload = {
+            'findings': _sanitize_findings_payload(body.get('findings', [])),
+            'proposed_fix_code': str(body.get('proposed_fix_code', '') or '')[:12000],
+            'test_plan': str(body.get('test_plan', '') or '')[:4000],
+            'overall_summary': str(body.get('overall_summary', '') or '')[:2500],
+        }
+    else:
+        draft_payload = _parse_stage1_post(request)
     try:
         sr = AssessmentSessionService.save_stage_draft(
             user=request.user,
@@ -284,8 +296,10 @@ def cert_stage1_save_draft_view(request, session_uuid):
             payload=draft_payload,
         )
         return JsonResponse({'ok': True, 'saved_at': sr.draft_saved_at.isoformat()})
-    except (InvalidStateTransitionError, StageLockedError, PermissionDenied, ValidationError) as exc:
-        return JsonResponse({'ok': False, 'error': str(exc)}, status=400)
+    except PermissionDenied:
+        return JsonResponse({'ok': False, 'error': 'Permission denied.'}, status=403)
+    except (InvalidStateTransitionError, StageLockedError, ValidationError) as exc:
+        return JsonResponse({'ok': False, 'error': str(exc)}, status=409)
 
 
 @login_required
@@ -360,22 +374,19 @@ def cert_stage2_workbench_view(request, session_uuid):
                     except (InvalidStateTransitionError, StageLockedError, ValidationError) as exc:
                         error_message = str(exc)
 
-    safe_task = {
-        'task_id': snap.get('task_id'),
-        'title': snap.get('title'),
-        'competency_targets': snap.get('competency_targets', []),
-        'part_a': snap.get('part_a', {}),
-        'part_b_twist': snap.get('part_b_twist', {}) if part_a_locked else None,
-    }
+    stage_resp.refresh_from_db()
+    candidate_task = BlueprintRegistryService.get_candidate_stage_context(stage_resp)
     remaining_secs = max(0, int((session.stage_expires_at - timezone.now()).total_seconds())) if session.stage_expires_at else 900
     ctx = {
         **_get_sidebar_context(request.user),
         'session': session,
         'career_path': session.career_path,
-        'task': safe_task,
-        'part_a_locked': part_a_locked,
-        'part_a': payload.get('part_a') or {},
-        'part_b': payload.get('part_b') or {},
+        'task': candidate_task,
+        'phase': candidate_task.get('phase', 'PHASE_A'),
+        'part_a_locked': stage_resp.part_a_submitted_at is not None,
+        'part_a_submitted_at': stage_resp.part_a_submitted_at,
+        'draft_a': dict(payload.get('part_a') or {}),
+        'draft_b': dict(payload.get('part_b') or {}),
         'remaining_seconds': remaining_secs,
         'error_message': error_message,
         'is_certification': True,
@@ -383,7 +394,7 @@ def cert_stage2_workbench_view(request, session_uuid):
         'custom_draft_url': reverse('interviews:cert_stage2_save_draft', args=[session.session_uuid]),
         'custom_abandon_url': reverse('interviews:cert_abandon', args=[session.session_uuid]),
     }
-    return render(request, 'interviews/stage2_workbench.html', ctx)
+    return render(request, 'interviews/stage2_workbench.html', ctx, status=400 if error_message else 200)
 
 
 @login_required
@@ -394,23 +405,31 @@ def cert_stage2_save_draft_view(request, session_uuid):
     session = get_object_or_404(AssessmentSession, session_uuid=session_uuid)
     denied = _check_cert_session_or_403(request, session)
     if denied:
-        return denied
+        return JsonResponse({'ok': False, 'error': 'Forbidden'}, status=403)
     sr = AssessmentStageResponse.objects.filter(session=session, stage_number=2).first()
+    if request.content_type and 'application/json' in request.content_type:
+        try:
+            body = json.loads(request.body.decode('utf-8') or '{}')
+        except (ValueError, TypeError):
+            return JsonResponse({'ok': False, 'error': 'Invalid JSON payload.'}, status=400)
+        src = body.get('part_a', body) if (sr and sr.part_a_submitted_at is None) else body.get('part_b', body)
+    else:
+        src = request.POST
     payload = {}
     if sr and sr.part_a_submitted_at is None:
         payload['part_a'] = _sanitize_part_a_payload({
-            'initial_approach': request.POST.get('initial_approach', ''),
-            'data_and_concurrency': request.POST.get('data_and_concurrency', ''),
-            'initial_tradeoffs': request.POST.get('initial_tradeoffs', ''),
+            'initial_approach': src.get('initial_approach', ''),
+            'data_and_concurrency': src.get('data_and_concurrency', ''),
+            'initial_tradeoffs': src.get('initial_tradeoffs', ''),
         })
     else:
         payload['part_b'] = _sanitize_part_b_payload({
-            'updated_approach': request.POST.get('updated_approach', ''),
-            'what_changes': request.POST.get('what_changes', ''),
-            'what_stays_unchanged': request.POST.get('what_stays_unchanged', ''),
-            'tradeoffs': request.POST.get('tradeoffs', ''),
-            'risks_and_failures': request.POST.get('risks_and_failures', ''),
-            'validation_and_testing': request.POST.get('validation_and_testing', ''),
+            'updated_approach': src.get('updated_approach', ''),
+            'what_changes': src.get('what_changes', ''),
+            'what_stays_unchanged': src.get('what_stays_unchanged', ''),
+            'tradeoffs': src.get('tradeoffs', ''),
+            'risks_and_failures': src.get('risks_and_failures', ''),
+            'validation_and_testing': src.get('validation_and_testing', ''),
         })
     try:
         saved = AssessmentSessionService.save_stage_draft(
@@ -420,8 +439,10 @@ def cert_stage2_save_draft_view(request, session_uuid):
             payload=payload,
         )
         return JsonResponse({'ok': True, 'saved_at': saved.draft_saved_at.isoformat()})
-    except (InvalidStateTransitionError, StageLockedError, PermissionDenied, ValidationError) as exc:
-        return JsonResponse({'ok': False, 'error': str(exc)}, status=400)
+    except PermissionDenied:
+        return JsonResponse({'ok': False, 'error': 'Permission denied.'}, status=403)
+    except (InvalidStateTransitionError, StageLockedError, ValidationError) as exc:
+        return JsonResponse({'ok': False, 'error': str(exc)}, status=409)
 
 
 @login_required
@@ -444,75 +465,90 @@ def cert_stage3_workbench_view(request, session_uuid):
         AssessmentSessionService.mark_expired(session.session_uuid)
         return redirect('interviews:cert_result', session_uuid=session.session_uuid)
 
-    Stage3OwnershipEngine.ensure_initial_turn(session)
+    if session.status == 'STAGE_3':
+        Stage3OwnershipEngine.ensure_initial_turn(session)
     stage_resp = get_object_or_404(AssessmentStageResponse, session=session, stage_number=3)
-    snap = stage_resp.task_snapshot or {}
     min_turns, max_turns = Stage3OwnershipEngine.get_turn_bounds(session)
     error_message = None
+    status_code = 200
 
     if request.method == 'POST':
-        action = request.POST.get('action', 'submit_turn')
-        if action == 'complete_eval':
+        action = (request.POST.get('action') or 'submit_turn').strip()
+        if session.status in {'PAUSED_OUTAGE', 'PENDING_EVALUATION', 'EVALUATING'}:
+            error_message = "Use Resume Session or Retry Evaluation to continue safely."
+            status_code = 409
+        elif action in {'complete_stage3', 'complete_eval'}:
             return redirect('interviews:cert_evaluate', session_uuid=session.session_uuid)
-        turn_num = request.POST.get('turn_number')
-        reply_text = request.POST.get('reply_text', '')
-        try:
-            res = Stage3OwnershipEngine.submit_turn_reply(
-                user=request.user,
-                session_uuid=session.session_uuid,
-                turn_number=int(turn_num),
-                reply_text=reply_text,
-            )
-            if res['status'] == 'READY_FOR_COMPLETION':
-                try:
-                    ev_res = CertificationEvaluationService.evaluate_session(
-                        user=request.user,
-                        session_uuid=session.session_uuid,
-                    )
-                    if ev_res['status'] == 'PENDING_EVALUATION':
+        else:
+            turn_num = request.POST.get('turn_number')
+            reply_text = request.POST.get('candidate_reply') or request.POST.get('reply_text', '')
+            try:
+                res = Stage3OwnershipEngine.submit_turn_reply(
+                    user=request.user,
+                    session_uuid=session.session_uuid,
+                    turn_number=int(turn_num),
+                    reply_text=reply_text,
+                )
+                if res['status'] == 'READY_FOR_COMPLETION':
+                    try:
+                        ev_res = CertificationEvaluationService.evaluate_session(
+                            user=request.user,
+                            session_uuid=session.session_uuid,
+                        )
+                        if ev_res['status'] == 'PENDING_EVALUATION':
+                            return redirect('interviews:cert_evaluate', session_uuid=session.session_uuid)
+                        return redirect('interviews:cert_result', session_uuid=session.session_uuid)
+                    except (ValidationNotApprovedError, ConcurrencyConflictError):
                         return redirect('interviews:cert_evaluate', session_uuid=session.session_uuid)
-                    return redirect('interviews:cert_result', session_uuid=session.session_uuid)
-                except ValidationNotApprovedError:
-                    return redirect('interviews:cert_evaluate', session_uuid=session.session_uuid)
-            return redirect('interviews:cert_stage3_workbench', session_uuid=session.session_uuid)
-        except (InvalidStateTransitionError, StageLockedError, ValidationError, ValueError, TypeError) as exc:
-            error_message = "; ".join(exc.messages) if hasattr(exc, 'messages') else str(exc)
+                return redirect('interviews:cert_stage3_workbench', session_uuid=session.session_uuid)
+            except (InvalidStateTransitionError, StageLockedError, ValidationError, ValueError, TypeError) as exc:
+                error_message = "; ".join(exc.messages) if hasattr(exc, 'messages') else str(exc)
+                status_code = 400
 
     session.refresh_from_db()
     turns = list(AdaptiveInterviewTurn.objects.filter(session=session).order_by('turn_number'))
     answered_turns = [t for t in turns if t.replied_at is not None]
     open_turn = next((t for t in turns if t.replied_at is None), None)
-    ready_to_finish = (
+    ready_for_completion = (
         session.status == 'STAGE_3'
         and open_turn is None
         and len(answered_turns) >= min_turns
     )
-    remaining_secs = max(0, int((session.stage_expires_at - timezone.now()).total_seconds())) if session.stage_expires_at else 720
+    timer_anchor = session.paused_at if (session.status == 'PAUSED_OUTAGE' and session.paused_at) else timezone.now()
+    remaining_secs = max(0, int((session.stage_expires_at - timer_anchor).total_seconds())) if session.stage_expires_at else 720
     drafts = dict((stage_resp.response_payload or {}).get('turn_drafts') or {})
     draft_text = drafts.get(str(open_turn.turn_number), '') if open_turn else ''
     quota = AssessmentSessionService.check_practice_daily_quota(request.user)
+    candidate_task = BlueprintRegistryService.get_candidate_stage_context(stage_resp)
+    safe_turns = [
+        {
+            'turn_number': t.turn_number,
+            'interviewer_prompt': t.interviewer_prompt,
+            'probe_type_label': str((t.turn_analysis or {}).get('probe_type', 'OWNERSHIP')).replace('_', ' ').title(),
+            'candidate_reply': t.candidate_reply,
+            'replied_at': t.replied_at,
+            'is_answered': t.replied_at is not None,
+        }
+        for t in turns
+    ]
+    prior_context = (turns[0].context_summary_used if turns else '') or ''
 
     ctx = {
         **_get_sidebar_context(request.user),
         'session': session,
         'career_path': session.career_path,
-        'task': {
-            'title': snap.get('title'),
-            'scenario_context': snap.get('scenario_context'),
-            'system_constraints': snap.get('system_constraints', []),
-            'competency_targets': snap.get('competency_targets', []),
-        },
-        'turns': turns,
-        'answered_turns': answered_turns,
+        'task': candidate_task,
+        'turns': safe_turns,
         'active_turn': open_turn,
         'answered_count': len(answered_turns),
         'min_turns': min_turns,
         'max_turns': max_turns,
-        'ready_to_finish': ready_to_finish,
+        'ready_for_completion': ready_for_completion,
         'is_paused_outage': session.status == 'PAUSED_OUTAGE',
         'is_pending_eval': session.status == 'PENDING_EVALUATION',
         'remaining_seconds': remaining_secs,
         'draft_text': draft_text,
+        'prior_context': prior_context,
         'quota': quota,
         'error_message': error_message,
         'is_certification': True,
@@ -522,7 +558,7 @@ def cert_stage3_workbench_view(request, session_uuid):
         'custom_resume_url': reverse('interviews:cert_stage3_resume', args=[session.session_uuid]),
         'custom_retry_eval_url': reverse('interviews:cert_evaluate', args=[session.session_uuid]),
     }
-    return render(request, 'interviews/stage3_workbench.html', ctx)
+    return render(request, 'interviews/stage3_workbench.html', ctx, status=status_code)
 
 
 @login_required
@@ -533,9 +569,19 @@ def cert_stage3_save_draft_view(request, session_uuid):
     session = get_object_or_404(AssessmentSession, session_uuid=session_uuid)
     denied = _check_cert_session_or_403(request, session)
     if denied:
-        return denied
-    turn_num = str(request.POST.get('turn_number', '1')).strip()
-    reply_text = str(request.POST.get('reply_text', '') or '')[:Stage3OwnershipEngine.MAX_REPLY_CHARS]
+        return JsonResponse({'ok': False, 'error': 'Forbidden'}, status=403)
+    if request.content_type and 'application/json' in request.content_type:
+        try:
+            body = json.loads(request.body.decode('utf-8') or '{}')
+        except (ValueError, TypeError):
+            return JsonResponse({'ok': False, 'error': 'Invalid JSON payload.'}, status=400)
+        turn_num = str(body.get('turn_number', '')).strip()
+        reply_text = str(body.get('candidate_reply', '') or body.get('reply_text', '') or '')[:Stage3OwnershipEngine.MAX_REPLY_CHARS]
+    else:
+        turn_num = str(request.POST.get('turn_number', '1')).strip()
+        reply_text = str(request.POST.get('candidate_reply', '') or request.POST.get('reply_text', '') or '')[:Stage3OwnershipEngine.MAX_REPLY_CHARS]
+    if not turn_num.isdigit():
+        return JsonResponse({'ok': False, 'error': 'Invalid turn number.'}, status=400)
     sr = AssessmentStageResponse.objects.filter(session=session, stage_number=3).first()
     existing_drafts = dict(((sr.response_payload if sr else {}) or {}).get('turn_drafts') or {})
     existing_drafts[turn_num] = reply_text
@@ -547,8 +593,10 @@ def cert_stage3_save_draft_view(request, session_uuid):
             payload={'turn_drafts': existing_drafts},
         )
         return JsonResponse({'ok': True, 'saved_at': saved.draft_saved_at.isoformat()})
-    except (InvalidStateTransitionError, StageLockedError, PermissionDenied, ValidationError) as exc:
-        return JsonResponse({'ok': False, 'error': str(exc)}, status=400)
+    except PermissionDenied:
+        return JsonResponse({'ok': False, 'error': 'Permission denied.'}, status=403)
+    except (InvalidStateTransitionError, StageLockedError, ValidationError) as exc:
+        return JsonResponse({'ok': False, 'error': str(exc)}, status=409)
 
 
 @login_required
@@ -596,7 +644,9 @@ def cert_evaluate_view(request, session_uuid):
         except ValidationNotApprovedError as exc:
             validation_blocked = True
             error_message = str(exc)
-        except (InvalidStateTransitionError, ValidationError) as exc:
+        except ConcurrencyConflictError:
+            error_message = "Final evaluation is already in progress. Refresh shortly to view results."
+        except (InvalidStateTransitionError, EligibilityError, ValidationError) as exc:
             error_message = "; ".join(exc.messages) if hasattr(exc, 'messages') else str(exc)
 
     session.refresh_from_db()

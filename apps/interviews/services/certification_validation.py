@@ -156,11 +156,26 @@ class CertificationValidationGate:
 
         failures = list(emp['failures'])
         reason_codes = list(emp['reason_codes'])
+        if emp.get('blueprint_version') != blueprint_version:
+            reason_codes.append('BLUEPRINT_VERSION_MISMATCH')
+            failures.append(
+                f"Active calibration blueprint '{emp.get('blueprint_version')}' does not match '{blueprint_version}'."
+            )
+        if emp.get('calibration_version') != calibration_version:
+            reason_codes.append('CALIBRATION_VERSION_MISMATCH')
+            failures.append(
+                f"Active calibration dataset '{emp.get('calibration_version')}' does not match '{calibration_version}'."
+            )
         if not approval:
             reason_codes.append('MISSING_OWNER_APPROVAL')
             failures.append("Explicit project-owner approval of the human validation report is not recorded.")
 
-        approved = emp['empirical_passed'] and (approval is not None)
+        approved = (
+            emp['empirical_passed']
+            and emp.get('blueprint_version') == blueprint_version
+            and emp.get('calibration_version') == calibration_version
+            and (approval is not None)
+        )
         if not approved and 'VALIDATION_NOT_APPROVED' not in reason_codes:
             reason_codes.insert(0, 'VALIDATION_NOT_APPROVED')
 

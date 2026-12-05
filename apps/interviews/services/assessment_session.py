@@ -201,6 +201,7 @@ class AssessmentSessionService:
         mode: str = 'PRACTICE',
         practice_scope: str = 'FULL',
         extended_time: bool = False,
+        policy_version: str = '',
     ) -> AssessmentSession:
         """
         Atomically initializes a Practice or Certification AssessmentSession with
@@ -240,6 +241,7 @@ class AssessmentSessionService:
                     current_stage=required_stages[0],
                     extended_time_enabled=bool(extended_time),
                     time_multiplier=multiplier,
+                    policy_version=str(policy_version or ''),
                     rubric_snapshot=blueprint.competency_definitions,
                 )
             except IntegrityError as exc:
@@ -611,7 +613,9 @@ class AssessmentSessionService:
             ).first()
             if not session:
                 raise ValidationError("Assessment session not found.")
-            if session.status not in {'STAGE_1', 'STAGE_2', 'STAGE_3'}:
+            if session.status == 'EXPIRED':
+                return session
+            if session.status not in {'STAGE_1', 'STAGE_2', 'STAGE_3', 'CREATED', 'PAUSED_OUTAGE'}:
                 raise InvalidStateTransitionError(f"Cannot expire session from '{session.status}'.")
             session.status = 'EXPIRED'
             session.cooldown_until = None

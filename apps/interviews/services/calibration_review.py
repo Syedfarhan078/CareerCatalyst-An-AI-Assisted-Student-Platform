@@ -7,6 +7,7 @@ scores and peer ratings prior to independent submission), detects material inter
 disagreements instead of silently averaging, and records an append-only audit log.
 """
 
+from contextlib import contextmanager
 import json
 import os
 import tempfile
@@ -39,6 +40,51 @@ VALID_RUBRIC_ACTIONS = {
 }
 
 _STORE_LOCK = threading.RLock()
+_LOCAL_LOCK_DEPTH = threading.local()
+
+
+@contextmanager
+def _cross_process_store_lock(target_path: Path):
+    """Coordinates file access safely across threads (re-entrant) and Gunicorn workers."""
+    lock_path = Path(str(target_path) + '.lock')
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with _STORE_LOCK:
+        depths = getattr(_LOCAL_LOCK_DEPTH, 'counts', None)
+        if depths is None:
+            depths = {}
+            _LOCAL_LOCK_DEPTH.counts = depths
+        key = str(lock_path.resolve())
+        current_depth = depths.get(key, 0)
+        depths[key] = current_depth + 1
+        fh = None
+        if current_depth == 0:
+            fh = open(lock_path, 'a+b')
+            try:
+                if os.name == 'nt':
+                    import msvcrt
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            except OSError:
+                pass
+        try:
+            yield
+        finally:
+            depths[key] = max(0, depths.get(key, 1) - 1)
+            if fh is not None:
+                try:
+                    if os.name == 'nt':
+                        import msvcrt
+                        fh.seek(0)
+                        msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+                    else:
+                        import fcntl
+                        fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                except OSError:
+                    pass
+                fh.close()
 
 
 class CalibrationReviewService:
@@ -65,7 +111,7 @@ class CalibrationReviewService:
     @classmethod
     def load_ledger(cls, store_path: Optional[Path] = None) -> Dict[str, Any]:
         path = cls.get_store_path(store_path)
-        with _STORE_LOCK:
+        with _cross_process_store_lock(path):
             if not path.exists():
                 return cls._empty_ledger()
             data = json.loads(path.read_text(encoding='utf-8'))
@@ -79,7 +125,7 @@ class CalibrationReviewService:
     def _save_ledger(cls, ledger: Dict[str, Any], store_path: Optional[Path] = None) -> None:
         path = cls.get_store_path(store_path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        with _STORE_LOCK:
+        with _cross_process_store_lock(path):
             fd, tmp_name = tempfile.mkstemp(
                 prefix='.review_ledger_',
                 suffix='.tmp',
@@ -360,7 +406,7 @@ class CalibrationReviewService:
         allow_null = bool((case.get('candidate_response') or {}).get('simulate_outage'))
         cleaned = cls._validate_scores_payload(payload, weights, allow_null_outage=allow_null)
 
-        with _STORE_LOCK:
+        with _cross_process_store_lock(cls.get_store_path(store_path)):
             ledger = cls.load_ledger(store_path)
             rec = ledger['cases'].setdefault(case_id, {
                 'case_id': case_id,
@@ -477,7 +523,7 @@ class CalibrationReviewService:
         if rubric_action not in VALID_RUBRIC_ACTIONS:
             raise ValidationError(f"Invalid rubric action '{rubric_action}'.")
 
-        with _STORE_LOCK:
+        with _cross_process_store_lock(cls.get_store_path(store_path)):
             ledger = cls.load_ledger(store_path)
             rec = ledger['cases'].get(case_id)
             if not rec or len(rec.get('independent_reviews', [])) < 2:

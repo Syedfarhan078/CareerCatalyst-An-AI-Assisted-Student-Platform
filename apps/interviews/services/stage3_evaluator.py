@@ -28,6 +28,7 @@ from apps.interviews.services.ai_gateway import (
 )
 from apps.interviews.services.assessment_session import (
     AssessmentSessionService,
+    ConcurrencyConflictError,
     InvalidStateTransitionError,
     StageLockedError,
 )
@@ -486,7 +487,9 @@ class Stage3OwnershipEvaluator:
                 raise ValidationError("This evaluator only grades Stage 3 Practice sessions.")
             if session.status == 'EVALUATED' and hasattr(session, 'evaluation_result'):
                 return {'status': 'EVALUATED', 'evaluation': session.evaluation_result}
-            if session.status not in {'STAGE_3', 'SUBMITTED', 'EVALUATING', 'PENDING_EVALUATION'}:
+            if session.status == 'EVALUATING':
+                raise ConcurrencyConflictError("Stage 3 evaluation is already in progress.")
+            if session.status not in {'STAGE_3', 'SUBMITTED', 'PENDING_EVALUATION'}:
                 raise InvalidStateTransitionError(f"Cannot evaluate from status '{session.status}'.")
 
             turns = list(
@@ -502,6 +505,19 @@ class Stage3OwnershipEvaluator:
             stage_resp = AssessmentStageResponse.objects.get(session=session, stage_number=3)
             snapshot = stage_resp.task_snapshot or {}
 
+            # Lock Stage 3 atomically and claim EVALUATING before external AI call so concurrent requests cannot double-bill
+            if session.status == 'STAGE_3':
+                AssessmentSessionService.lock_and_advance_stage(
+                    user=user,
+                    session_uuid=session.session_uuid,
+                    stage_number=3,
+                    final_payload={'answered_turns': len(answered), 'completed': True},
+                    deterministic_result=cls.analyze_deterministic_signals(turns, snapshot),
+                )
+                session.refresh_from_db()
+            session.status = 'EVALUATING'
+            session.save(update_fields=['status', 'updated_at'])
+
         rubric_defs = session.rubric_snapshot or session.blueprint.competency_definitions
         try:
             scored = cls.score_turns_with_ai(
@@ -512,14 +528,17 @@ class Stage3OwnershipEvaluator:
                 rubric_defs=rubric_defs,
                 ai_operation='PRACTICE_EVAL',
             )
-        except AIGatewayOutageError:
+        except Exception as exc:
             with transaction.atomic():
                 s_lock = AssessmentSession.objects.select_for_update().get(session_uuid=session_uuid)
-                if s_lock.status == 'STAGE_3':
-                    s_lock.status = 'SUBMITTED'
-                    s_lock.save(update_fields=['status', 'updated_at'])
-                AssessmentSessionService.mark_pending_evaluation(session_uuid)
-            return {'status': 'PENDING_EVALUATION', 'evaluation': None}
+                if s_lock.status in {'STAGE_3', 'SUBMITTED', 'EVALUATING'}:
+                    if s_lock.status == 'STAGE_3':
+                        s_lock.status = 'SUBMITTED'
+                        s_lock.save(update_fields=['status', 'updated_at'])
+                    AssessmentSessionService.mark_pending_evaluation(session_uuid)
+            if isinstance(exc, AIGatewayOutageError):
+                return {'status': 'PENDING_EVALUATION', 'evaluation': None}
+            raise
 
         ai_res = scored['ai_res']
         ai_data = scored['ai_data']
