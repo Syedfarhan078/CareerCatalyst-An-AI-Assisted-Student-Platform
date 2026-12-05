@@ -53,7 +53,7 @@
                             <span class="stage1-timer-val tabular-nums" id="stage2TimerDisplay">--:--</span>
                         </div>
                         <span class="small text-muted" id="stage2AutosaveStatus" role="status">Draft synced</span>
-                        <form method="POST" action="{% url 'interviews:stage2_abandon' session.session_uuid %}" onsubmit="return confirm('Exit this Stage 2 scenario drill? Unsubmitted progress will close without affecting your record.');">
+                        <form method="POST" action="{% if custom_abandon_url %}{{ custom_abandon_url }}{% else %}{% url 'interviews:stage2_abandon' session.session_uuid %}{% endif %}" onsubmit="return confirm('Exit this Stage 2 session? Unsubmitted progress will close without penalty.');">
                             {% csrf_token %}
                             <button type="submit" class="dash-btn dash-btn-outline dash-btn-sm">
                                 Exit Session
@@ -119,7 +119,7 @@
                 </section>
 
                 <section class="stage2-form-pane" aria-label="Initial Engineering Approach Form">
-                    <form method="POST" action="{% url 'interviews:stage2_workbench' session.session_uuid %}" id="stage2PhaseAForm" class="readiness-surface-card">
+                    <form method="POST" action="{% if custom_action_url %}{{ custom_action_url }}{% else %}{% url 'interviews:stage2_workbench' session.session_uuid %}{% endif %}" id="stage2PhaseAForm" class="readiness-surface-card">
                         {% csrf_token %}
                         <input type="hidden" name="action" value="lock_part_a">
 
@@ -254,7 +254,7 @@
 
                 <!-- Right Column: Final Pivot Response Form -->
                 <section class="stage2-form-pane" aria-label="Final Adapted Approach Form">
-                    <form method="POST" action="{% url 'interviews:stage2_workbench' session.session_uuid %}" id="stage2PhaseBForm" class="readiness-surface-card">
+                    <form method="POST" action="{% if custom_action_url %}{{ custom_action_url }}{% else %}{% url 'interviews:stage2_workbench' session.session_uuid %}{% endif %}" id="stage2PhaseBForm" class="readiness-surface-card">
                         {% csrf_token %}
                         <input type="hidden" name="action" value="submit_final">
 
@@ -381,7 +381,7 @@
 <script>
 document.addEventListener('DOMContentLoaded', function() {
     const autosaveLabel = document.getElementById('stage2AutosaveStatus');
-    const draftUrl = "{% url 'interviews:stage2_save_draft' session.session_uuid %}";
+    const draftUrl = "{% if custom_draft_url %}{{ custom_draft_url }}{% else %}{% url 'interviews:stage2_save_draft' session.session_uuid %}{% endif %}";
     const isPhaseB = {{ part_a_locked|yesno:"true,false" }};
     const activeForm = document.getElementById(isPhaseB ? 'stage2PhaseBForm' : 'stage2PhaseAForm');
     const csrfToken = activeForm ? activeForm.querySelector('[name="csrfmiddlewaretoken"]').value : '';

@@ -303,13 +303,15 @@ class Stage3OwnershipEngine:
         if existing_next:
             return {'status': 'CONTINUE', 'reason': 'TURN_EXISTS', 'turn': existing_next}
 
-        # Quota & per-session call cap guard (never bypass via direct POST)
-        quota = AssessmentSessionService.check_practice_daily_quota(user)
-        if not quota['allowed']:
-            raise QuotaExhaustedError("Daily 24-hour AI practice quota reached.")
+        # Quota & per-session call cap guard (Practice daily quota applies ONLY to PRACTICE mode)
+        followup_op = 'CERT_STAGE3_FOLLOWUP' if session.mode == 'CERTIFICATION' else 'STAGE3_FOLLOWUP'
+        if session.mode == 'PRACTICE':
+            quota = AssessmentSessionService.check_practice_daily_quota(user)
+            if not quota['allowed']:
+                raise QuotaExhaustedError("Daily 24-hour AI practice quota reached.")
         followup_calls = AIUsageLog.objects.filter(
             session=session,
-            operation='STAGE3_FOLLOWUP',
+            operation=followup_op,
             success=True,
         ).count()
         if followup_calls >= (max_turns - 1):
@@ -335,7 +337,7 @@ class Stage3OwnershipEngine:
 
         try:
             ai_res = AssessmentAIService.call_structured_json(
-                operation='STAGE3_FOLLOWUP',
+                operation=followup_op,
                 system_prompt=system_prompt,
                 user_prompt=user_prompt,
                 schema_validator=_validator,

@@ -1,0 +1,104 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}Certification Validation Gate — CareerCatalyst{% endblock %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="{% static 'css/dashboard.css' %}?v=1.2">
+<link rel="stylesheet" href="{% static 'css/interviews.css' %}?v=2.0">
+{% endblock %}
+
+{% block navbar %}{% endblock %}
+{% block footer %}{% endblock %}
+{% block chatbot %}{% endblock %}
+
+{% block main_wrapper %}
+<div class="dash-shell">
+    {% include "core/partials/dashboard_sidebar.html" %}
+    <div class="dash-sidebar-overlay" id="sidebarOverlay" aria-hidden="true"></div>
+
+    <div class="dash-main">
+        <main class="dash-content">
+            <div class="readiness-header">
+                <div>
+                    <nav class="interview-breadcrumb" aria-label="Breadcrumb">
+                        <a href="{% url 'interviews:calibration_queue' %}">Calibration Queue</a>
+                        <i class="bi bi-chevron-right" aria-hidden="true"></i>
+                        <span aria-current="page">Human Validation Gate</span>
+                    </nav>
+                    <h1 class="interview-page-title mb-1">Certification Validation Gate Status</h1>
+                    <p class="interview-page-subtitle mb-0">
+                        Blueprint {{ gate.blueprint_version }} · Calibration {{ gate.calibration_version }} · Policy {{ gate.certification_policy_version }}
+                    </p>
+                </div>
+                <div>
+                    <a href="{% url 'interviews:calibration_agreement_report' %}" class="dash-btn dash-btn-outline dash-btn-sm">Agreement Report</a>
+                </div>
+            </div>
+
+            {% if messages %}
+            <div class="mb-3">
+                {% for msg in messages %}
+                <div class="alert alert-{{ msg.tags|default:'info' }} mb-2">{{ msg }}</div>
+                {% endfor %}
+            </div>
+            {% endif %}
+
+            {% if error_msg %}
+            <div class="alert alert-danger mb-3">{{ error_msg }}</div>
+            {% endif %}
+
+            <div class="alert {% if gate.approved %}alert-success{% else %}alert-warning{% endif %} mb-4">
+                <strong>Gate Status: {{ gate.status }}</strong> —
+                {% if gate.approved %}
+                Human golden-set validation and project-owner sign-off are active.
+                {% else %}
+                Formal certification issuance remains strictly blocked until all empirical criteria and owner approval pass.
+                {% endif %}
+            </div>
+
+            <div class="readiness-surface-card p-3 mb-4">
+                <h2 class="h6 fw-bold mb-3">Mandatory Empirical Criteria</h2>
+                <ul class="list-unstyled small mb-0">
+                    <li>Finalized HUMAN_REVIEWED Cases: <strong>{{ gate.empirical.n_human_reviewed }} / {{ gate.empirical.min_required_cases }}</strong></li>
+                    <li>Overall MAE (target &le; {{ gate.empirical.max_mae_threshold }}): <strong>{{ gate.empirical.overall_mae|default:"N/A" }}</strong></li>
+                    <li>Tolerance Agreement (target &ge; {{ gate.empirical.min_agreement_threshold_pct }}%): <strong>{% if gate.empirical.agreement_within_tolerance_pct != None %}{{ gate.empirical.agreement_within_tolerance_pct }}%{% else %}N/A{% endif %}</strong></li>
+                    <li>Unresolved Disagreements (`NEEDS_ADJUDICATION`): <strong>{{ gate.empirical.needs_adjudication }}</strong></li>
+                    <li>Critical Gate Mismatches (FP / FN): <strong>{{ gate.empirical.critical_false_passes }} FP / {{ gate.empirical.critical_false_fails }} FN</strong></li>
+                </ul>
+                {% if gate.failures %}
+                <hr>
+                <div class="small text-danger fw-semibold">Blocking Reasons:</div>
+                <ul class="small text-danger mb-0">
+                    {% for f in gate.failures %}
+                    <li>{{ f }}</li>
+                    {% endfor %}
+                </ul>
+                {% endif %}
+            </div>
+
+            <div class="readiness-surface-card p-3">
+                <h2 class="h6 fw-bold mb-3">Project-Owner Sign-Off Control</h2>
+                <form method="post">
+                    {% csrf_token %}
+                    {% if gate.approved %}
+                    <input type="hidden" name="action" value="revoke">
+                    <div class="mb-2">
+                        <label for="id_rev_reason" class="form-label small fw-bold">Revocation Reason</label>
+                        <input id="id_rev_reason" type="text" name="revocation_reason" class="form-control form-control-sm" required>
+                    </div>
+                    <button type="submit" class="dash-btn dash-btn-outline dash-btn-sm">Revoke Validation Approval</button>
+                    {% else %}
+                    <input type="hidden" name="action" value="approve">
+                    <div class="mb-2">
+                        <label for="id_app_notes" class="form-label small fw-bold">Sign-Off Notes (enforced server-side against live empirical thresholds)</label>
+                        <textarea id="id_app_notes" name="approval_notes" rows="2" class="form-control form-control-sm" placeholder="Record validation report review reference..."></textarea>
+                    </div>
+                    <button type="submit" class="dash-btn dash-btn-primary dash-btn-sm">Record Formal Validation Sign-Off</button>
+                    {% endif %}
+                </form>
+            </div>
+        </main>
+    </div>
+</div>
+{% endblock %}

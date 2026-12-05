@@ -362,6 +362,7 @@ GEMINI_API_KEY = os.getenv('GEMINI_API_KEY', '')
 
 # AI-Era Career Readiness Assessment System (Pilot Feature Flags & Safety Controls)
 ENABLE_READINESS_ASSESSMENT = os.getenv('ENABLE_READINESS_ASSESSMENT', 'False') == 'True'
+ENABLE_CERTIFICATION_MODE = os.getenv('ENABLE_CERTIFICATION_MODE', 'False') == 'True'
 ALLOW_HOST_CODE_EXECUTION = (
     (os.getenv('ALLOW_HOST_CODE_EXECUTION', 'False') == 'True' or IS_TESTING)
     and not IS_RENDER

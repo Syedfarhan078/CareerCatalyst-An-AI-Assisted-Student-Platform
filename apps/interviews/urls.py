@@ -5,6 +5,7 @@ from . import views_stage1
 from . import views_stage2
 from . import views_stage3
 from . import views_calibration
+from . import views_certification
 
 app_name = 'interviews'
 
@@ -39,6 +40,23 @@ urlpatterns = [
     path('readiness/internal/calibration/case/<str:case_id>/review/', views_calibration.calibration_review_case_view, name='calibration_review_case'),
     path('readiness/internal/calibration/case/<str:case_id>/adjudicate/', views_calibration.calibration_adjudicate_case_view, name='calibration_adjudicate_case'),
     path('readiness/internal/calibration/report/', views_calibration.calibration_agreement_report_view, name='calibration_agreement_report'),
+    path('readiness/internal/calibration/validation-gate/', views_calibration.calibration_validation_gate_view, name='calibration_validation_gate'),
+
+    # Formal Career Readiness Certification Routes (Feature-flagged + Server-Side Validation Gate)
+    path('readiness/certification/', views_certification.certification_overview_view, name='certification_overview_default'),
+    path('readiness/role/<slug:slug>/certification/', views_certification.certification_overview_view, name='certification_overview'),
+    path('readiness/role/<slug:slug>/certification/start/', views_certification.certification_start_view, name='certification_start'),
+    path('readiness/certification/<uuid:session_uuid>/', views_certification.certification_dispatch_view, name='cert_dispatch'),
+    path('readiness/certification/<uuid:session_uuid>/stage-1/', views_certification.cert_stage1_workbench_view, name='cert_stage1_workbench'),
+    path('readiness/certification/<uuid:session_uuid>/stage-1/draft/', views_certification.cert_stage1_save_draft_view, name='cert_stage1_save_draft'),
+    path('readiness/certification/<uuid:session_uuid>/stage-2/', views_certification.cert_stage2_workbench_view, name='cert_stage2_workbench'),
+    path('readiness/certification/<uuid:session_uuid>/stage-2/draft/', views_certification.cert_stage2_save_draft_view, name='cert_stage2_save_draft'),
+    path('readiness/certification/<uuid:session_uuid>/stage-3/', views_certification.cert_stage3_workbench_view, name='cert_stage3_workbench'),
+    path('readiness/certification/<uuid:session_uuid>/stage-3/draft/', views_certification.cert_stage3_save_draft_view, name='cert_stage3_save_draft'),
+    path('readiness/certification/<uuid:session_uuid>/stage-3/resume/', views_certification.cert_stage3_resume_view, name='cert_stage3_resume'),
+    path('readiness/certification/<uuid:session_uuid>/evaluate/', views_certification.cert_evaluate_view, name='cert_evaluate'),
+    path('readiness/certification/<uuid:session_uuid>/abandon/', views_certification.cert_abandon_view, name='cert_abandon'),
+    path('readiness/certification/<uuid:session_uuid>/result/', views_certification.cert_result_view, name='cert_result'),
     
     # Quiz routes
     path('quiz/<slug:slug>/start/', views.start_quiz, name='start_quiz'),

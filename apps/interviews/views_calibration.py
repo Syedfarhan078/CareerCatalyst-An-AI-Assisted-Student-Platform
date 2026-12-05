@@ -223,3 +223,53 @@ def calibration_agreement_report_view(request):
         'recent_audit_events': list(reversed(ledger.get('audit_log', [])[-20:])),
     }
     return render(request, 'interviews/calibration/agreement_report.html', context)
+
+
+@login_required
+@readiness_feature_required
+@staff_reviewer_required
+@require_http_methods(['GET', 'POST'])
+def calibration_validation_gate_view(request):
+    """
+    Staff-only Validation Gate status & project-owner approval audit interface.
+    Approval is refused server-side unless all empirical human-review criteria pass.
+    """
+    from .services.certification import CURRENT_CERT_POLICY_VERSION
+    from .services.certification_validation import CertificationValidationGate
+
+    error_msg = None
+    if request.method == 'POST':
+        action = request.POST.get('action', '').strip()
+        try:
+            if action == 'approve':
+                CertificationValidationGate.approve_validation(
+                    request.user,
+                    blueprint_version='se-bp-2026.1',
+                    calibration_version='se-cal-2026.1',
+                    policy_version=CURRENT_CERT_POLICY_VERSION,
+                    notes=request.POST.get('approval_notes', ''),
+                )
+                messages.success(request, "Certification validation gate approved cleanly.")
+                return redirect('interviews:calibration_validation_gate')
+            elif action == 'revoke':
+                count = CertificationValidationGate.revoke_validation(
+                    request.user,
+                    reason=request.POST.get('revocation_reason', 'Revoked by reviewer'),
+                )
+                messages.warning(request, f"Revoked {count} active validation approval(s).")
+                return redirect('interviews:calibration_validation_gate')
+        except ValidationError as exc:
+            error_msg = "; ".join(exc.messages) if hasattr(exc, 'messages') else str(exc)
+
+    gate = CertificationValidationGate.evaluate(
+        blueprint_version='se-bp-2026.1',
+        calibration_version='se-cal-2026.1',
+        policy_version=CURRENT_CERT_POLICY_VERSION,
+    )
+    context = {
+        **_get_sidebar_context(request.user),
+        'gate': gate,
+        'error_msg': error_msg,
+    }
+    status_code = 400 if error_msg else 200
+    return render(request, 'interviews/calibration/validation_gate.html', context, status=status_code)

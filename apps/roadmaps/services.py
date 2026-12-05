@@ -126,7 +126,11 @@ def get_roadmap_certificate(user, career_path) -> Optional[RoadmapCertificate]:
     """Retrieves an existing RoadmapCertificate for a user and career path, or None."""
     if not user or not user.is_authenticated or not career_path:
         return None
-    return RoadmapCertificate.objects.filter(user=user, career_path=career_path).first()
+    return RoadmapCertificate.objects.filter(
+        user=user,
+        career_path=career_path,
+        credential_tier='LEGACY_CURRICULUM',
+    ).first()
 
 
 def check_and_award_roadmap_certificate(user, career_path) -> tuple[Optional[RoadmapCertificate], bool]:
@@ -146,8 +150,12 @@ def check_and_award_roadmap_certificate(user, career_path) -> tuple[Optional[Roa
     if not user or not user.is_authenticated or not career_path:
         return None, False
 
-    # 1. Fast path: If certificate already exists, return immediately
-    existing_cert = RoadmapCertificate.objects.filter(user=user, career_path=career_path).first()
+    # 1. Fast path: If legacy curriculum certificate already exists, return immediately
+    existing_cert = RoadmapCertificate.objects.filter(
+        user=user,
+        career_path=career_path,
+        credential_tier='LEGACY_CURRICULUM',
+    ).first()
     if existing_cert:
         return existing_cert, False
 
@@ -168,7 +176,11 @@ def check_and_award_roadmap_certificate(user, career_path) -> tuple[Optional[Roa
     # 4. Atomic, concurrency-safe certificate creation
     with transaction.atomic():
         # Double-check inside transaction with select_for_update or direct get_or_create
-        existing = RoadmapCertificate.objects.filter(user=user, career_path=career_path).first()
+        existing = RoadmapCertificate.objects.filter(
+            user=user,
+            career_path=career_path,
+            credential_tier='LEGACY_CURRICULUM',
+        ).first()
         if existing:
             return existing, False
 
@@ -202,7 +214,11 @@ def check_and_award_roadmap_certificate(user, career_path) -> tuple[Optional[Roa
                 return cert, True
             except IntegrityError as exc:
                 # If collision on (user, career_path), another process succeeded concurrently
-                existing = RoadmapCertificate.objects.filter(user=user, career_path=career_path).first()
+                existing = RoadmapCertificate.objects.filter(
+            user=user,
+            career_path=career_path,
+            credential_tier='LEGACY_CURRICULUM',
+        ).first()
                 if existing:
                     return existing, False
                 if attempt == max_retries - 1:

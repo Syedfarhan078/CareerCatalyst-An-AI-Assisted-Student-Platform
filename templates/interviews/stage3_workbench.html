@@ -57,7 +57,7 @@
                             <span class="stage1-timer-val tabular-nums" id="stage3TimerDisplay">--:--</span>
                         </div>
                         <span class="small text-muted" id="stage3AutosaveStatus" role="status">Draft synced</span>
-                        <form method="POST" action="{% url 'interviews:stage3_abandon' session.session_uuid %}" onsubmit="return confirm('Exit Stage 3 defense? Your answered turns remain saved and exiting triggers no cooldown or penalty.');">
+                        <form method="POST" action="{% if custom_abandon_url %}{{ custom_abandon_url }}{% else %}{% url 'interviews:stage3_abandon' session.session_uuid %}{% endif %}" onsubmit="return confirm('Exit Stage 3 defense? Your answered turns remain saved and exiting triggers no cooldown or penalty.');">
                             {% csrf_token %}
                             <button type="submit" class="dash-btn dash-btn-outline dash-btn-sm">
                                 Exit Defense
@@ -98,7 +98,7 @@
                             The adaptive AI interviewer encountered a temporary provider outage while preparing your next follow-up. No penalty, failure, or cooldown has been recorded. Resume safely when ready.
                         </p>
                     </div>
-                    <form method="POST" action="{% url 'interviews:stage3_resume' session.session_uuid %}">
+                    <form method="POST" action="{% if custom_resume_url %}{{ custom_resume_url }}{% else %}{% url 'interviews:stage3_resume' session.session_uuid %}{% endif %}">
                         {% csrf_token %}
                         <button type="submit" class="dash-btn dash-btn-primary px-3">
                             Resume &amp; Retry Follow-Up
@@ -117,7 +117,7 @@
                             Your completed defense turns are locked safely. AI rubric synthesis timed out temporarily, so no fallback fail/pass was issued. Retry evaluation cleanly below.
                         </p>
                     </div>
-                    <form method="POST" action="{% url 'interviews:stage3_retry_evaluation' session.session_uuid %}">
+                    <form method="POST" action="{% if custom_retry_eval_url %}{{ custom_retry_eval_url }}{% else %}{% url 'interviews:stage3_retry_evaluation' session.session_uuid %}{% endif %}">
                         {% csrf_token %}
                         <button type="submit" class="dash-btn dash-btn-primary px-3">
                             Retry Evaluation Now
@@ -191,7 +191,7 @@
                         <p class="small text-muted mb-3">
                             You have completed all {{ answered_count }} defense turns within the bounded Stage 3 session. Review your locked transcript on the left, then submit for evidence-based hybrid rubric evaluation (uses 1 of your 8 daily AI practice runs).
                         </p>
-                        <form method="POST" action="{% url 'interviews:stage3_workbench' session.session_uuid %}" id="stage3CompleteForm">
+                        <form method="POST" action="{% if custom_action_url %}{{ custom_action_url }}{% else %}{% url 'interviews:stage3_workbench' session.session_uuid %}{% endif %}" id="stage3CompleteForm">
                             {% csrf_token %}
                             <input type="hidden" name="action" value="complete_stage3">
                             <button type="submit" class="dash-btn dash-btn-primary px-4" id="completeStage3Btn">
@@ -201,7 +201,7 @@
                     </div>
 
                     {% elif active_turn and not is_paused_outage and not is_pending_eval %}
-                    <form method="POST" action="{% url 'interviews:stage3_workbench' session.session_uuid %}" id="stage3TurnForm" class="readiness-surface-card">
+                    <form method="POST" action="{% if custom_action_url %}{{ custom_action_url }}{% else %}{% url 'interviews:stage3_workbench' session.session_uuid %}{% endif %}" id="stage3TurnForm" class="readiness-surface-card">
                         {% csrf_token %}
                         <input type="hidden" name="action" value="submit_turn">
                         <input type="hidden" name="turn_number" value="{{ active_turn.turn_number }}">
@@ -252,7 +252,7 @@
 document.addEventListener('DOMContentLoaded', function() {
     const replyEl = document.getElementById('stage3ReplyInput');
     const autosaveLabel = document.getElementById('stage3AutosaveStatus');
-    const draftUrl = "{% url 'interviews:stage3_save_draft' session.session_uuid %}";
+    const draftUrl = "{% if custom_draft_url %}{{ custom_draft_url }}{% else %}{% url 'interviews:stage3_save_draft' session.session_uuid %}{% endif %}";
     const turnForm = document.getElementById('stage3TurnForm');
     const activeTurnNum = {% if active_turn %}{{ active_turn.turn_number }}{% else %}null{% endif %};
 

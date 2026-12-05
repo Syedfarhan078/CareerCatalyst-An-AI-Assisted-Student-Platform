@@ -202,6 +202,7 @@ def build_readiness_hub_context(user):
         'readiness_pref': pref,
         'legacy_attempts_count': legacy_attempts_count,
         'total_catalog_roles': total_catalog_roles,
+        'cert_mode_enabled': bool(getattr(settings, 'ENABLE_CERTIFICATION_MODE', False)),
     })
     return context
 

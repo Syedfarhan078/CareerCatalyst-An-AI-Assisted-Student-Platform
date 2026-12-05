@@ -378,6 +378,7 @@ class AssessmentSession(models.Model):
     blueprint_version = models.CharField(max_length=32)
     task_bank_version = models.CharField(max_length=32)
     task_bundle_id = models.CharField(max_length=64, db_index=True)
+    policy_version = models.CharField(max_length=32, blank=True, default='')
 
     mode = models.CharField(max_length=20, choices=MODE_CHOICES, default='PRACTICE')
     practice_scope = models.CharField(max_length=15, choices=SCOPE_CHOICES, default='FULL')
@@ -526,6 +527,7 @@ class EvaluationResult(models.Model):
     )
     blueprint_version = models.CharField(max_length=32)
     task_bank_version = models.CharField(max_length=32)
+    policy_version = models.CharField(max_length=32, blank=True, default='')
     scoring_mode = models.CharField(max_length=30, choices=SCORING_MODE_CHOICES)
 
     weighted_total = models.DecimalField(max_digits=5, decimal_places=2)
@@ -665,3 +667,40 @@ class ReadinessUserPreference(models.Model):
 
     def __str__(self):
         return f"ReadinessPreference({self.user.username}, ext={self.extended_time_enabled})"
+
+
+class CertificationValidationApproval(models.Model):
+    """
+    Auditable server-side project-owner approval record for the Human Golden-Set
+    Validation Gate. Certification issuance remains BLOCKED unless both empirical
+    human-review thresholds AND an active unrevoked approval record exist.
+    """
+    blueprint_version = models.CharField(max_length=32)
+    calibration_version = models.CharField(max_length=32)
+    certification_policy_version = models.CharField(max_length=32)
+    is_approved = models.BooleanField(default=False)
+    approved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='certification_validation_approvals',
+    )
+    approved_at = models.DateTimeField(null=True, blank=True)
+    metrics_snapshot = models.JSONField(default=dict, blank=True)
+    approval_notes = models.TextField(blank=True, default='')
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    revocation_reason = models.CharField(max_length=255, blank=True, default='')
+    audit_log = models.JSONField(default=list, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['blueprint_version', 'calibration_version', 'is_approved']),
+        ]
+
+    def __str__(self):
+        state = 'APPROVED' if (self.is_approved and not self.revoked_at) else 'BLOCKED'
+        return f"ValidationApproval({self.blueprint_version}/{self.calibration_version}: {state})"

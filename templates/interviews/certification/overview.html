@@ -1,0 +1,190 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}Career Readiness Certification — {{ career_path.name }} — CareerCatalyst{% endblock %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="{% static 'css/dashboard.css' %}?v=1.2">
+<link rel="stylesheet" href="{% static 'css/interviews.css' %}?v=2.0">
+{% endblock %}
+
+{% block navbar %}{% endblock %}
+{% block footer %}{% endblock %}
+{% block chatbot %}{% endblock %}
+
+{% block main_wrapper %}
+<div class="dash-shell">
+    {% include "core/partials/dashboard_sidebar.html" %}
+    <div class="dash-sidebar-overlay" id="sidebarOverlay" aria-hidden="true"></div>
+
+    <div class="dash-main">
+        <main class="dash-content">
+            <div class="readiness-header">
+                <div>
+                    <nav class="interview-breadcrumb" aria-label="Breadcrumb">
+                        <a href="{% url 'interviews:hub' %}">Career Readiness</a>
+                        <i class="bi bi-chevron-right" aria-hidden="true"></i>
+                        <span aria-current="page">{{ career_path.name }} Certification</span>
+                    </nav>
+                    <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                        <h1 class="interview-page-title mb-0">{{ career_path.name }} Formal Certification</h1>
+                        <span class="readiness-pill {% if eligibility.validation.approved %}readiness-pill-pilot{% else %}readiness-pill-warn{% endif %}">
+                            {% if eligibility.validation.approved %}Validation Gate Approved{% else %}Certification Unavailable · Validation Pending{% endif %}
+                        </span>
+                    </div>
+                    <p class="interview-page-subtitle">
+                        Three-stage verified assessment (`{{ blueprint.version }}`, policy `{{ policy.version }}`) distinct from open Practice Mode.
+                    </p>
+                </div>
+                <div>
+                    <a href="{% url 'interviews:hub' %}" class="dash-btn dash-btn-outline dash-btn-sm">Back to Practice Hub</a>
+                </div>
+            </div>
+
+            {% if error_message %}
+            <div class="alert alert-danger mb-3" role="alert">{{ error_message }}</div>
+            {% endif %}
+
+            {% if not eligibility.validation.approved %}
+            <div class="alert alert-warning mb-4" role="status">
+                <strong>Certification Currently Unavailable (Validation Pending):</strong>
+                Formal Career Readiness certificates cannot be earned yet while independent human golden-set validation is pending approval.
+                You can continue strengthening weak competencies freely in <a href="{% url 'interviews:hub' %}" class="alert-link">Practice Mode</a> without affecting cooldowns.
+            </div>
+            {% endif %}
+
+            <div class="row g-3 mb-4">
+                <!-- Left: Eligibility Checklist & Attempt Start -->
+                <div class="col-lg-8">
+                    <div class="readiness-surface-card p-4 h-100">
+                        <h2 class="h5 fw-bold mb-3">Server-Verified Eligibility Checklist</h2>
+                        <ul class="list-group list-group-flush mb-4">
+                            <li class="list-group-item d-flex justify-content-between align-items-center px-0">
+                                <span>1. {{ career_path.name }} Roadmap 100% Complete</span>
+                                <span class="badge {% if eligibility.roadmap_summary.pct == 100 and eligibility.roadmap_summary.total > 0 %}bg-success-subtle text-success-emphasis{% else %}bg-secondary-subtle text-secondary-emphasis{% endif %}">
+                                    {{ eligibility.roadmap_summary.completed }}/{{ eligibility.roadmap_summary.total }} ({{ eligibility.roadmap_summary.pct }}%)
+                                </span>
+                            </li>
+                            <li class="list-group-item d-flex justify-content-between align-items-center px-0">
+                                <span>2. Active Assessment Blueprint</span>
+                                <span class="badge {% if eligibility.blueprint %}bg-success-subtle text-success-emphasis{% else %}bg-danger-subtle text-danger-emphasis{% endif %}">
+                                    {% if eligibility.blueprint %}{{ eligibility.blueprint.version }}{% else %}Unavailable{% endif %}
+                                </span>
+                            </li>
+                            <li class="list-group-item d-flex justify-content-between align-items-center px-0">
+                                <span>3. Retake Cooldown Status</span>
+                                {% if eligibility.cooldown_until %}
+                                <span class="badge bg-warning-subtle text-warning-emphasis">Blocked until {{ eligibility.cooldown_until|date:"M d, Y H:i" }} UTC</span>
+                                {% else %}
+                                <span class="badge bg-success-subtle text-success-emphasis">Clear (24h after failed attempt)</span>
+                                {% endif %}
+                            </li>
+                            <li class="list-group-item d-flex justify-content-between align-items-center px-0">
+                                <span>4. Independent Human Validation Gate</span>
+                                {% if eligibility.validation.approved %}
+                                <span class="badge bg-success-subtle text-success-emphasis">Approved</span>
+                                {% else %}
+                                <span class="badge bg-warning-subtle text-warning-emphasis">Validation Pending (`VALIDATION_NOT_APPROVED`)</span>
+                                {% endif %}
+                            </li>
+                        </ul>
+
+                        {% if eligibility.active_session %}
+                        <div class="alert alert-info d-flex flex-wrap align-items-center justify-content-between gap-2">
+                            <div>
+                                <strong>Active Attempt In Progress:</strong> Status `{{ eligibility.active_session.status }}`
+                            </div>
+                            <a href="{% url 'interviews:cert_dispatch' eligibility.active_session.session_uuid %}" class="dash-btn dash-btn-primary dash-btn-sm">
+                                Resume Attempt
+                            </a>
+                        </div>
+                        {% elif eligibility.existing_certificate %}
+                        <div class="alert alert-success d-flex flex-wrap align-items-center justify-content-between gap-2">
+                            <div>
+                                <strong>Career Readiness Certificate Active:</strong> <code>{{ eligibility.existing_certificate.certificate_id }}</code>
+                            </div>
+                            <a href="{% url 'roadmaps:certificate_view' eligibility.existing_certificate.certificate_id %}" class="dash-btn dash-btn-primary dash-btn-sm">
+                                View Certificate
+                            </a>
+                        </div>
+                        {% elif eligibility.eligible %}
+                        <form method="post" action="{% url 'interviews:certification_start' career_path.slug %}">
+                            {% csrf_token %}
+                            <div class="readiness-meta-box mb-3 small">
+                                <strong>Exam Structure &amp; Policy ({{ policy.version }}):</strong>
+                                All 3 mandatory stages (Stage 1 Applied Diagnosis {{ durations_preview.stage_1_min }}m,
+                                Stage 2 Scenario Pivot {{ durations_preview.stage_2_min }}m, Stage 3 Ownership Defense {{ durations_preview.stage_3_min }}m).
+                                Requires overall &ge; {{ policy.overall_passing_score }}% and all critical competency gates passed.
+                            </div>
+                            <div class="form-check mb-2">
+                                <input class="form-check-input" type="checkbox" name="extended_time" id="certExtCheck" {% if pref.extended_time_enabled %}checked{% endif %}>
+                                <label class="form-check-label small" for="certExtCheck">Enable +25% Extended Time Accessibility</label>
+                            </div>
+                            <div class="form-check mb-3">
+                                <input class="form-check-input" type="checkbox" name="accept_policy" id="certConsentCheck" required>
+                                <label class="form-check-label small fw-semibold" for="certConsentCheck">
+                                    I consent to formal assessment rules and AI evaluation of my own original engineering responses.
+                                </label>
+                            </div>
+                            <button type="submit" class="dash-btn dash-btn-primary">Begin Formal Certification Attempt</button>
+                        </form>
+                        {% else %}
+                        <button type="button" class="dash-btn dash-btn-outline" disabled>
+                            Certification Locked ({{ eligibility.primary_reason }})
+                        </button>
+                        {% endif %}
+                    </div>
+                </div>
+
+                <!-- Right: Mode Separation & Certificate Status -->
+                <div class="col-lg-4">
+                    <div class="readiness-surface-card p-4 h-100">
+                        <h2 class="h6 fw-bold mb-2">Practice vs. Certification</h2>
+                        <ul class="small text-muted ps-3 mb-3">
+                            <li>Practice drills never issue certificates and never trigger 24h retake cooldowns.</li>
+                            <li>Certification requires all 3 sequential stages under server-enforced locks and policy versioning.</li>
+                            <li>Provider outages pause sessions cleanly without penalty.</li>
+                        </ul>
+                        {% if legacy_cert %}
+                        <div class="alert alert-light border small mb-0">
+                            <strong>Legacy Curriculum Certificate Preserved:</strong>
+                            <code class="d-block mt-1">{{ legacy_cert.certificate_id }}</code>
+                        </div>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+
+            {% if past_attempts %}
+            <div class="readiness-surface-card p-3">
+                <h2 class="h6 fw-bold mb-2">Certification Attempt History</h2>
+                <table class="table table-sm mb-0">
+                    <thead>
+                        <tr>
+                            <th>Started</th>
+                            <th>Status</th>
+                            <th>Score</th>
+                            <th>Policy / Blueprint</th>
+                            <th class="text-end">Details</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for att in past_attempts %}
+                        <tr>
+                            <td class="small">{{ att.created_at|date:"M d, Y H:i" }}</td>
+                            <td class="small">{{ att.status }}</td>
+                            <td class="small">{% if att.overall_score != None %}{{ att.overall_score }}% ({% if att.passed %}PASS{% else %}FAIL{% endif %}){% else %}—{% endif %}</td>
+                            <td class="small font-monospace">{{ att.policy_version|default:"—" }} / {{ att.blueprint_version }}</td>
+                            <td class="text-end">
+                                <a href="{% url 'interviews:cert_dispatch' att.session_uuid %}" class="dash-btn dash-btn-outline dash-btn-sm">Open</a>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% endif %}
+        </main>
+    </div>
+</div>
+{% endblock %}

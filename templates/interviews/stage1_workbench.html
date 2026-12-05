@@ -53,7 +53,7 @@
                             <span class="stage1-timer-val tabular-nums" id="stage1TimerDisplay">--:--</span>
                         </div>
                         <span class="small text-muted" id="autosaveStatus" role="status">Draft synced</span>
-                        <form method="POST" action="{% url 'interviews:stage1_abandon' session.session_uuid %}" onsubmit="return confirm('Exit this practice drill? Your unsubmitted session will close without affecting your record.');">
+                        <form method="POST" action="{% if custom_abandon_url %}{{ custom_abandon_url }}{% else %}{% url 'interviews:stage1_abandon' session.session_uuid %}{% endif %}" onsubmit="return confirm('Exit this session? Unsubmitted progress will close without penalty.');">
                             {% csrf_token %}
                             <button type="submit" class="dash-btn dash-btn-outline dash-btn-sm">
                                 Exit Session
@@ -122,7 +122,7 @@
 
                 <!-- Right Pane: Structured Findings Builder & Final Submission -->
                 <section class="stage1-right-pane" aria-label="Candidate Diagnosis Workspace">
-                    <form method="POST" action="{% url 'interviews:stage1_workbench' session.session_uuid %}" id="stage1SubmitForm">
+                    <form method="POST" action="{% if custom_action_url %}{{ custom_action_url }}{% else %}{% url 'interviews:stage1_workbench' session.session_uuid %}{% endif %}" id="stage1SubmitForm">
                         {% csrf_token %}
                         <input type="hidden" name="findings_json" id="findingsJsonInput" value="{{ draft_findings_json|escape }}">
 
@@ -242,7 +242,7 @@ document.addEventListener('DOMContentLoaded', function() {
     const hiddenInput = document.getElementById('findingsJsonInput');
     const formEl = document.getElementById('stage1SubmitForm');
     const autosaveLabel = document.getElementById('autosaveStatus');
-    const draftUrl = "{% url 'interviews:stage1_save_draft' session.session_uuid %}";
+    const draftUrl = "{% if custom_draft_url %}{{ custom_draft_url }}{% else %}{% url 'interviews:stage1_save_draft' session.session_uuid %}{% endif %}";
     const csrfToken = formEl.querySelector('[name="csrfmiddlewaretoken"]').value;
 
     let findings = [];

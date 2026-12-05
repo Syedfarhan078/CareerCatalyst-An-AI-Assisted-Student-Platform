@@ -179,6 +179,12 @@ class RoadmapCertificate(models.Model):
         default='',
         help_text="Version of the assessment blueprint passed when credential_tier is CAREER_READINESS."
     )
+    policy_version = models.CharField(
+        max_length=32,
+        blank=True,
+        default='',
+        help_text="Version of the certification policy applied when credential_tier is CAREER_READINESS."
+    )
     issued_at = models.DateTimeField(default=timezone.now)
     total_topics_completed = models.PositiveIntegerField(
         default=0,
@@ -207,8 +213,8 @@ class RoadmapCertificate(models.Model):
         ordering = ['-issued_at']
         constraints = [
             models.UniqueConstraint(
-                fields=['user', 'career_path'],
-                name='unique_user_career_path_certificate'
+                fields=['user', 'career_path', 'credential_tier'],
+                name='unique_user_career_path_tier_certificate'
             )
         ]
         indexes = [

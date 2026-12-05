@@ -1,0 +1,52 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}Certification Evaluation Processing — CareerCatalyst{% endblock %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="{% static 'css/dashboard.css' %}?v=1.2">
+<link rel="stylesheet" href="{% static 'css/interviews.css' %}?v=2.0">
+{% endblock %}
+
+{% block navbar %}{% endblock %}
+{% block footer %}{% endblock %}
+{% block chatbot %}{% endblock %}
+
+{% block main_wrapper %}
+<div class="dash-shell">
+    {% include "core/partials/dashboard_sidebar.html" %}
+    <div class="dash-sidebar-overlay" id="sidebarOverlay" aria-hidden="true"></div>
+
+    <div class="dash-main">
+        <main class="dash-content">
+            <div class="readiness-surface-card p-4" style="max-width: 720px;">
+                <span class="readiness-pill readiness-pill-warn mb-2">
+                    {% if validation_blocked %}Validation Gate Blocked{% else %}{{ session.status }}{% endif %}
+                </span>
+                <h1 class="h4 fw-bold mb-2">Certification Evaluation Status</h1>
+
+                {% if validation_blocked %}
+                <p class="text-danger small mb-3">{{ error_message }}</p>
+                <p class="small text-muted mb-3">
+                    Your submitted responses remain preserved safely. Formal pass verdicts and certificates cannot be generated while human golden-set validation is pending approval.
+                </p>
+                {% elif error_message %}
+                <div class="alert alert-danger small mb-3">{{ error_message }}</div>
+                {% else %}
+                <p class="small text-muted mb-3">
+                    All three certification stages are locked safely. If the AI evaluation provider experienced a temporary outage, your session is preserved in `{{ session.status }}` with zero penalty or cooldown.
+                </p>
+                {% endif %}
+
+                <div class="d-flex flex-wrap gap-2">
+                    <form method="post" action="{% url 'interviews:cert_evaluate' session.session_uuid %}">
+                        {% csrf_token %}
+                        <button type="submit" class="dash-btn dash-btn-primary dash-btn-sm">Retry Final Evaluation</button>
+                    </form>
+                    <a href="{% url 'interviews:certification_overview' career_path.slug %}" class="dash-btn dash-btn-outline dash-btn-sm">Back to Certification Overview</a>
+                </div>
+            </div>
+        </main>
+    </div>
+</div>
+{% endblock %}

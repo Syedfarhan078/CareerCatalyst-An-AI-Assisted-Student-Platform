@@ -1,0 +1,107 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}Certification Result — {{ career_path.name }} — CareerCatalyst{% endblock %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="{% static 'css/dashboard.css' %}?v=1.2">
+<link rel="stylesheet" href="{% static 'css/interviews.css' %}?v=2.0">
+{% endblock %}
+
+{% block navbar %}{% endblock %}
+{% block footer %}{% endblock %}
+{% block chatbot %}{% endblock %}
+
+{% block main_wrapper %}
+<div class="dash-shell">
+    {% include "core/partials/dashboard_sidebar.html" %}
+    <div class="dash-sidebar-overlay" id="sidebarOverlay" aria-hidden="true"></div>
+
+    <div class="dash-main">
+        <main class="dash-content">
+            <div class="readiness-header">
+                <div>
+                    <nav class="interview-breadcrumb" aria-label="Breadcrumb">
+                        <a href="{% url 'interviews:certification_overview' career_path.slug %}">{{ career_path.name }} Certification</a>
+                        <i class="bi bi-chevron-right" aria-hidden="true"></i>
+                        <span aria-current="page">Result</span>
+                    </nav>
+                    <h1 class="interview-page-title mb-1">Certification Assessment Result</h1>
+                    <p class="interview-page-subtitle mb-0">
+                        Policy `{{ evaluation.policy_version|default:session.policy_version }}` · Blueprint `{{ session.blueprint_version }}`
+                    </p>
+                </div>
+                <div>
+                    <a href="{% url 'interviews:certification_overview' career_path.slug %}" class="dash-btn dash-btn-outline dash-btn-sm">Certification Overview</a>
+                </div>
+            </div>
+
+            {% if is_terminal_non_eval %}
+            <div class="alert alert-secondary mb-4">
+                <strong>Session {{ session.status }}:</strong> This session closed prior to evaluation with zero retake cooldown and zero certificate issued.
+            </div>
+            {% elif evaluation %}
+            <div class="readiness-surface-card p-4 mb-4">
+                <div class="d-flex flex-wrap align-items-center justify-content-between gap-3">
+                    <div>
+                        <span class="readiness-pill {% if evaluation.passed %}readiness-pill-pilot{% else %}readiness-pill-warn{% endif %} mb-2">
+                            {% if evaluation.passed %}CERTIFICATION PASSED{% else %}NOT CERTIFIED YET{% endif %}
+                        </span>
+                        <div class="fs-2 fw-bold tabular-nums">{{ evaluation.weighted_total }}%</div>
+                        <div class="small text-muted">
+                            Passing Score: &ge; {{ evaluation.passing_threshold }}% · Critical Gates:
+                            <strong>{% if evaluation.critical_gates_passed %}PASSED{% else %}FAILED{% endif %}</strong> ·
+                            Evaluated: {{ session.evaluated_at|date:"M d, Y H:i" }} UTC
+                        </div>
+                    </div>
+                    <div class="text-end">
+                        {% if certificate %}
+                        <a href="{% url 'roadmaps:certificate_view' certificate.certificate_id %}" class="dash-btn dash-btn-primary">
+                            View Verified Certificate ({{ certificate.certificate_id }})
+                        </a>
+                        {% elif evaluation.passed %}
+                        <div class="alert alert-warning small mb-0">
+                            Certificate issuance remains blocked until validation approval is active.
+                        </div>
+                        {% elif session.cooldown_until %}
+                        <div class="alert alert-info small mb-0">
+                            <strong>Retake Cooldown Active:</strong> Next eligible attempt after {{ session.cooldown_until|date:"M d, Y H:i" }} UTC.
+                        </div>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+
+            <div class="readiness-surface-card p-3 mb-4">
+                <h2 class="h6 fw-bold mb-3">Stage &amp; Competency Breakdown</h2>
+                <div class="row g-2 mb-3 small">
+                    <div class="col-md-4"><div class="border rounded p-2">Stage 1 Applied Diagnosis: <strong>{{ evaluation.stage_scores.1 }}%</strong></div></div>
+                    <div class="col-md-4"><div class="border rounded p-2">Stage 2 Constraint Pivot: <strong>{{ evaluation.stage_scores.2 }}%</strong></div></div>
+                    <div class="col-md-4"><div class="border rounded p-2">Stage 3 Ownership Defense: <strong>{{ evaluation.stage_scores.3 }}%</strong></div></div>
+                </div>
+                <table class="table table-sm mb-0">
+                    <thead>
+                        <tr>
+                            <th>Competency</th>
+                            <th>Score</th>
+                            <th>Critical Gate</th>
+                            <th>Reasoning</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for c in competency_scores %}
+                        <tr>
+                            <td class="fw-medium">{{ c.competency_name }}</td>
+                            <td class="tabular-nums">{{ c.score }}%</td>
+                            <td>{% if not c.is_critical %}—{% elif c.gate_passed %}<span class="text-success">PASS (&ge;{{ c.critical_floor }})</span>{% else %}<span class="text-danger">FAIL (&lt;{{ c.critical_floor }})</span>{% endif %}</td>
+                            <td class="small text-muted">{{ c.reasoning }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% endif %}
+        </main>
+    </div>
+</div>
+{% endblock %}

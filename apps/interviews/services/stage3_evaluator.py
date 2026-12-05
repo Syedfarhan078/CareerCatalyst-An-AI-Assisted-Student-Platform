@@ -296,50 +296,27 @@ class Stage3OwnershipEvaluator:
         return resolved
 
     @classmethod
-    def evaluate_and_finalize(
+    def score_turns_with_ai(
         cls,
         *,
         user,
-        session_uuid,
+        session: AssessmentSession,
+        turns: List[AdaptiveInterviewTurn],
+        snapshot: Dict[str, Any],
+        rubric_defs: List[Dict[str, Any]],
+        ai_operation: str = 'PRACTICE_EVAL',
     ) -> Dict[str, Any]:
         """
-        Executes hybrid evaluation (deterministic ownership checks + AI structured rubric
-        via AssessmentAIService operation='PRACTICE_EVAL') and commits EvaluationResult.
-        Parks cleanly on PENDING_EVALUATION without false pass/fail on provider outage.
+        Shared hybrid Stage 3 scoring kernel (deterministic signals + structured AI rubric)
+        reused identically by Stage 3 Practice and Stage 3 of formal Certification Mode.
+        Raises AIGatewayOutageError when all providers fail; never fabricates scores.
         """
-        with transaction.atomic():
-            session = AssessmentSession.objects.select_for_update().filter(
-                session_uuid=session_uuid
-            ).first()
-            if not session:
-                raise ValidationError("Assessment session not found.")
-            if session.user_id != user.id:
-                raise PermissionDenied("You do not have permission to access this session.")
-            if session.mode != 'PRACTICE' or session.practice_scope != 'STAGE_3':
-                raise ValidationError("This evaluator only grades Stage 3 Practice sessions.")
-            if session.status == 'EVALUATED' and hasattr(session, 'evaluation_result'):
-                return {'status': 'EVALUATED', 'evaluation': session.evaluation_result}
-            if session.status not in {'STAGE_3', 'SUBMITTED', 'EVALUATING', 'PENDING_EVALUATION'}:
-                raise InvalidStateTransitionError(f"Cannot evaluate from status '{session.status}'.")
+        if ai_operation == 'PRACTICE_EVAL':
+            quota = AssessmentSessionService.check_practice_daily_quota(user)
+            if not quota['allowed']:
+                raise QuotaExhaustedError("Daily 24-hour AI practice quota reached.")
 
-            turns = list(
-                AdaptiveInterviewTurn.objects.filter(session=session).order_by('turn_number')
-            )
-            min_turns, _ = Stage3OwnershipEngine.get_turn_bounds(session)
-            answered = [t for t in turns if t.replied_at is not None]
-            if len(answered) < min_turns:
-                raise ValidationError(
-                    f"Complete at least {min_turns} defense turns before requesting evaluation ({len(answered)} answered)."
-                )
-
-            stage_resp = AssessmentStageResponse.objects.get(session=session, stage_number=3)
-            snapshot = stage_resp.task_snapshot or {}
-
-        # Server quota enforcement (PRACTICE_EVAL consumes 1 daily unit out of 8/24h)
-        quota = AssessmentSessionService.check_practice_daily_quota(user)
-        if not quota['allowed']:
-            raise QuotaExhaustedError("Daily 24-hour AI practice quota reached.")
-
+        answered = [t for t in turns if t.replied_at is not None]
         det = cls.analyze_deterministic_signals(turns, snapshot)
         comp_weights = det['comp_weights']
         required_codes = set(comp_weights.keys())
@@ -353,7 +330,6 @@ class Stage3OwnershipEvaluator:
                 f"Reply:\n{wrapped_ans}"
             )
 
-        rubric_defs = session.rubric_snapshot or session.blueprint.competency_definitions
         comp_meta = {c['code']: c for c in rubric_defs}
         rubric_summary = "\n".join(
             f"- {code} ({comp_meta.get(code, {}).get('name', code)}): 75-band='{comp_meta.get(code, {}).get('rubric_bands', {}).get('75', '')}'"
@@ -388,32 +364,21 @@ class Stage3OwnershipEvaluator:
         def _schema_check(raw):
             return cls._validate_eval_schema(raw, required_codes)
 
-        try:
-            ai_res = AssessmentAIService.call_structured_json(
-                operation='PRACTICE_EVAL',
-                system_prompt=system_prompt,
-                user_prompt=user_prompt,
-                schema_validator=_schema_check,
-                user=user,
-                session=session,
-                tier='reasoning',
-                max_tokens=1100,
-                temperature=0.1,
-            )
-        except AIGatewayOutageError:
-            # Move gracefully to PENDING_EVALUATION without false pass/fail or cooldown
-            with transaction.atomic():
-                s_lock = AssessmentSession.objects.select_for_update().get(session_uuid=session_uuid)
-                if s_lock.status == 'STAGE_3':
-                    s_lock.status = 'SUBMITTED'
-                    s_lock.save(update_fields=['status', 'updated_at'])
-                AssessmentSessionService.mark_pending_evaluation(session_uuid)
-            return {'status': 'PENDING_EVALUATION', 'evaluation': None}
+        ai_res = AssessmentAIService.call_structured_json(
+            operation=ai_operation,
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            schema_validator=_schema_check,
+            user=user,
+            session=session,
+            tier='reasoning',
+            max_tokens=1100,
+            temperature=0.1,
+        )
 
         ai_data = ai_res['data']
         ai_assessments = ai_data['competency_assessments']
 
-        # Reconcile server-authoritative blended scores (AI NEVER overrides deterministic red lines alone)
         competency_breakdown = []
         critical_gates_passed = True
         remediations = []
@@ -424,7 +389,6 @@ class Stage3OwnershipEvaluator:
             det_val = float(det['det_scores'].get(code, 50.0))
             ai_val = float(ai_assessments[code]['score'])
 
-            # Safeguard against prompt-injection, repeated replies, or empty/hollow prose AI inflation
             blended = (0.40 * det_val) + (0.60 * ai_val)
             if det['injection_attempts'] > 0 or det.get('repeated_turns', 0) > 0 or det_val < 35.0:
                 blended = min(blended, det_val + 12.0)
@@ -483,11 +447,89 @@ class Stage3OwnershipEvaluator:
             sum(float(comp_weights[c]) * blended_by_code[c] for c in comp_weights),
             2,
         )
-        passed_flag = (weighted_total >= cls.PASSING_BENCHMARK) and critical_gates_passed
-
         combined_contradictions = list(dict.fromkeys(
             det['contradiction_flags'] + ai_data['contradictions_detected']
         ))
+        return {
+            'ai_res': ai_res,
+            'ai_data': ai_data,
+            'det': det,
+            'answered_turns': len(answered),
+            'competency_breakdown': competency_breakdown,
+            'weighted_total': weighted_total,
+            'critical_gates_passed': critical_gates_passed,
+            'remediations': remediations,
+            'combined_contradictions': combined_contradictions,
+        }
+
+    @classmethod
+    def evaluate_and_finalize(
+        cls,
+        *,
+        user,
+        session_uuid,
+    ) -> Dict[str, Any]:
+        """
+        Executes hybrid evaluation (deterministic ownership checks + AI structured rubric
+        via AssessmentAIService operation='PRACTICE_EVAL') and commits EvaluationResult.
+        Parks cleanly on PENDING_EVALUATION without false pass/fail on provider outage.
+        """
+        with transaction.atomic():
+            session = AssessmentSession.objects.select_for_update().filter(
+                session_uuid=session_uuid
+            ).first()
+            if not session:
+                raise ValidationError("Assessment session not found.")
+            if session.user_id != user.id:
+                raise PermissionDenied("You do not have permission to access this session.")
+            if session.mode != 'PRACTICE' or session.practice_scope != 'STAGE_3':
+                raise ValidationError("This evaluator only grades Stage 3 Practice sessions.")
+            if session.status == 'EVALUATED' and hasattr(session, 'evaluation_result'):
+                return {'status': 'EVALUATED', 'evaluation': session.evaluation_result}
+            if session.status not in {'STAGE_3', 'SUBMITTED', 'EVALUATING', 'PENDING_EVALUATION'}:
+                raise InvalidStateTransitionError(f"Cannot evaluate from status '{session.status}'.")
+
+            turns = list(
+                AdaptiveInterviewTurn.objects.filter(session=session).order_by('turn_number')
+            )
+            min_turns, _ = Stage3OwnershipEngine.get_turn_bounds(session)
+            answered = [t for t in turns if t.replied_at is not None]
+            if len(answered) < min_turns:
+                raise ValidationError(
+                    f"Complete at least {min_turns} defense turns before requesting evaluation ({len(answered)} answered)."
+                )
+
+            stage_resp = AssessmentStageResponse.objects.get(session=session, stage_number=3)
+            snapshot = stage_resp.task_snapshot or {}
+
+        rubric_defs = session.rubric_snapshot or session.blueprint.competency_definitions
+        try:
+            scored = cls.score_turns_with_ai(
+                user=user,
+                session=session,
+                turns=turns,
+                snapshot=snapshot,
+                rubric_defs=rubric_defs,
+                ai_operation='PRACTICE_EVAL',
+            )
+        except AIGatewayOutageError:
+            with transaction.atomic():
+                s_lock = AssessmentSession.objects.select_for_update().get(session_uuid=session_uuid)
+                if s_lock.status == 'STAGE_3':
+                    s_lock.status = 'SUBMITTED'
+                    s_lock.save(update_fields=['status', 'updated_at'])
+                AssessmentSessionService.mark_pending_evaluation(session_uuid)
+            return {'status': 'PENDING_EVALUATION', 'evaluation': None}
+
+        ai_res = scored['ai_res']
+        ai_data = scored['ai_data']
+        det = scored['det']
+        competency_breakdown = scored['competency_breakdown']
+        weighted_total = scored['weighted_total']
+        critical_gates_passed = scored['critical_gates_passed']
+        remediations = scored['remediations']
+        combined_contradictions = scored['combined_contradictions']
+        passed_flag = (weighted_total >= cls.PASSING_BENCHMARK) and critical_gates_passed
 
         with transaction.atomic():
             s_lock = AssessmentSession.objects.select_for_update().get(session_uuid=session_uuid)

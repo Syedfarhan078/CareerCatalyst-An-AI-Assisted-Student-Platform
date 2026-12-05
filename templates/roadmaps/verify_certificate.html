@@ -64,6 +64,16 @@ Credential Not Found — CareerCatalyst
                     <div class="verify-meta-label">Curriculum Scope</div>
                     <div class="verify-meta-val">{{ cert.total_topics_completed }} Required Lessons Completed</div>
                 </div>
+                {% if cert.credential_tier == 'CAREER_READINESS' %}
+                <div class="verify-meta-cell">
+                    <div class="verify-meta-label">Credential Tier</div>
+                    <div class="verify-meta-val">Career Readiness Assessment Verified</div>
+                </div>
+                <div class="verify-meta-cell">
+                    <div class="verify-meta-label">Assessment Blueprint / Policy</div>
+                    <div class="verify-meta-val font-monospace">{{ cert.blueprint_version|default:"N/A" }} / {{ cert.policy_version|default:"N/A" }}</div>
+                </div>
+                {% endif %}
             </div>
 
             <!-- Validated Skills Snapshot -->
