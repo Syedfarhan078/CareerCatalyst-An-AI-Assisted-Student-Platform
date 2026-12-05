@@ -1,0 +1,162 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}Internal Calibration Queue — CareerCatalyst{% endblock %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="{% static 'css/dashboard.css' %}?v=1.2">
+<link rel="stylesheet" href="{% static 'css/interviews.css' %}?v=2.0">
+{% endblock %}
+
+{% block navbar %}{% endblock %}
+{% block footer %}{% endblock %}
+{% block chatbot %}{% endblock %}
+
+{% block main_wrapper %}
+<div class="dash-shell">
+    {% include "core/partials/dashboard_sidebar.html" %}
+    <div class="dash-sidebar-overlay" id="sidebarOverlay" aria-hidden="true"></div>
+
+    <div class="dash-main">
+        <main class="dash-content">
+            <div class="readiness-header">
+                <div>
+                    <nav class="interview-breadcrumb" aria-label="Breadcrumb">
+                        <a href="{% url 'interviews:hub' %}">Career Readiness</a>
+                        <i class="bi bi-chevron-right" aria-hidden="true"></i>
+                        <span aria-current="page">Internal Calibration Review</span>
+                    </nav>
+                    <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+                        <h1 class="interview-page-title mb-0">Golden-Set Blind Calibration Queue</h1>
+                        <span class="readiness-pill readiness-pill-pilot">Staff Only · {{ calibration_version }}</span>
+                    </div>
+                    <p class="interview-page-subtitle">
+                        Submit blind independent human scores before automated evaluator benchmarks or peer ratings are revealed.
+                    </p>
+                </div>
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <a href="{% url 'interviews:calibration_agreement_report' %}" class="dash-btn dash-btn-primary dash-btn-sm">
+                        <i class="bi bi-bar-chart-line me-1" aria-hidden="true"></i> Agreement Report
+                    </a>
+                </div>
+            </div>
+
+            {% if messages %}
+            <div class="mb-3">
+                {% for msg in messages %}
+                <div class="alert alert-{{ msg.tags|default:'info' }} mb-2">{{ msg }}</div>
+                {% endfor %}
+            </div>
+            {% endif %}
+
+            <!-- Status Summary Strip -->
+            <div class="row g-3 mb-4">
+                <div class="col-6 col-md-3">
+                    <div class="readiness-surface-card p-3">
+                        <div class="text-muted small">Total Fixtures</div>
+                        <div class="fs-4 fw-bold">{{ counts.TOTAL }}</div>
+                    </div>
+                </div>
+                <div class="col-6 col-md-3">
+                    <div class="readiness-surface-card p-3">
+                        <div class="text-muted small">Provisional / Unreviewed</div>
+                        <div class="fs-4 fw-bold text-secondary">{{ counts.PROVISIONAL }}</div>
+                    </div>
+                </div>
+                <div class="col-6 col-md-3">
+                    <div class="readiness-surface-card p-3">
+                        <div class="text-muted small">Needs Adjudication</div>
+                        <div class="fs-4 fw-bold text-warning">{{ counts.NEEDS_ADJUDICATION }}</div>
+                    </div>
+                </div>
+                <div class="col-6 col-md-3">
+                    <div class="readiness-surface-card p-3">
+                        <div class="text-muted small">Human Reviewed Finalized</div>
+                        <div class="fs-4 fw-bold text-success">{{ counts.HUMAN_REVIEWED }}</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Filters -->
+            <form method="get" class="d-flex flex-wrap align-items-center gap-2 mb-3">
+                <select name="stage" class="form-select form-select-sm" style="width: auto;">
+                    <option value="">All Stages</option>
+                    <option value="1" {% if stage_filter == '1' %}selected{% endif %}>Stage 1 · Applied Diagnosis</option>
+                    <option value="2" {% if stage_filter == '2' %}selected{% endif %}>Stage 2 · Constraint Pivot</option>
+                    <option value="3" {% if stage_filter == '3' %}selected{% endif %}>Stage 3 · Ownership Defense</option>
+                </select>
+                <select name="status" class="form-select form-select-sm" style="width: auto;">
+                    <option value="">All Statuses</option>
+                    <option value="PROVISIONAL" {% if status_filter == 'PROVISIONAL' %}selected{% endif %}>PROVISIONAL</option>
+                    <option value="AWAITING_SECOND_REVIEW" {% if status_filter == 'AWAITING_SECOND_REVIEW' %}selected{% endif %}>AWAITING_SECOND_REVIEW</option>
+                    <option value="NEEDS_ADJUDICATION" {% if status_filter == 'NEEDS_ADJUDICATION' %}selected{% endif %}>NEEDS_ADJUDICATION</option>
+                    <option value="HUMAN_REVIEWED" {% if status_filter == 'HUMAN_REVIEWED' %}selected{% endif %}>HUMAN_REVIEWED</option>
+                </select>
+                <button type="submit" class="dash-btn dash-btn-outline dash-btn-sm">Filter</button>
+                <a href="{% url 'interviews:calibration_queue' %}" class="dash-btn dash-btn-outline dash-btn-sm">Reset</a>
+            </form>
+
+            <!-- Case Table -->
+            <div class="readiness-surface-card p-3">
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0">
+                        <thead>
+                            <tr>
+                                <th>Case ID</th>
+                                <th>Stage</th>
+                                <th>Title &amp; Category</th>
+                                <th>Reviews</th>
+                                <th>Status</th>
+                                <th class="text-end">Action</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for row in rows %}
+                            <tr>
+                                <td class="fw-semibold font-monospace">{{ row.case_id }}</td>
+                                <td>Stage {{ row.stage }}</td>
+                                <td>
+                                    <div class="fw-medium">{{ row.title }}</div>
+                                    <div class="small text-muted">{{ row.bundle_id }} · {{ row.category }} · {{ row.difficulty_tier }}</div>
+                                </td>
+                                <td>
+                                    <span>{{ row.review_count }} / 2</span>
+                                    {% if row.i_reviewed %}
+                                    <span class="badge bg-info-subtle text-info-emphasis ms-1">You reviewed</span>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    {% if row.status == 'HUMAN_REVIEWED' %}
+                                    <span class="badge bg-success-subtle text-success-emphasis">HUMAN_REVIEWED</span>
+                                    {% elif row.status == 'NEEDS_ADJUDICATION' %}
+                                    <span class="badge bg-warning-subtle text-warning-emphasis">NEEDS_ADJUDICATION</span>
+                                    {% elif row.status == 'AWAITING_SECOND_REVIEW' %}
+                                    <span class="badge bg-primary-subtle text-primary-emphasis">AWAITING_2ND_REVIEW</span>
+                                    {% else %}
+                                    <span class="badge bg-secondary-subtle text-secondary-emphasis">PROVISIONAL</span>
+                                    {% endif %}
+                                </td>
+                                <td class="text-end">
+                                    <a href="{% url 'interviews:calibration_review_case' row.case_id %}" class="dash-btn dash-btn-outline dash-btn-sm">
+                                        {% if row.i_reviewed %}View My Review{% else %}Blind Review{% endif %}
+                                    </a>
+                                    {% if row.status == 'NEEDS_ADJUDICATION' or row.status == 'HUMAN_REVIEWED' %}
+                                    <a href="{% url 'interviews:calibration_adjudicate_case' row.case_id %}" class="dash-btn dash-btn-primary dash-btn-sm ms-1">
+                                        Adjudicate / Compare
+                                    </a>
+                                    {% endif %}
+                                </td>
+                            </tr>
+                            {% empty %}
+                            <tr>
+                                <td colspan="6" class="text-center text-muted py-4">No matching calibration cases found.</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </main>
+    </div>
+</div>
+{% endblock %}

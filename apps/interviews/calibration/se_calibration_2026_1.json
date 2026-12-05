@@ -977,6 +977,181 @@
           {"turn_number": 3, "probe_type": "TESTING", "reply": "Integration fault-injection checks verify 401/503 fail-closed behavior and Redis timeout handling."}
         ]
       }
+    },
+    {
+      "case_id": "CAL-S1-11",
+      "title": "Stage 1 Valid Alternative Design (Streaming Generator + Chunked Decimal Aggregation)",
+      "stage": 1,
+      "bundle_id": "se-2026-1-bundle-b",
+      "category": "alternative_design",
+      "difficulty_tier": "STANDARD",
+      "review_status": "PROVISIONAL",
+      "human_reviewed": false,
+      "rubric_version": "se-bp-2026.1",
+      "accepted_alternatives": "Python generator yielding chunked DB group-by Decimal rows instead of returning full list.",
+      "critical_issue_handling": "Catches N+1 DB round-trips, None tenant/amount crash, unbounded RAM list, and Decimal rounding drift.",
+      "expected_overall_range": [82.0, 100.0],
+      "expected_critical_gate_passed": true,
+      "expected_competency_ranges": {
+        "se_diagnosis": [80.0, 100.0],
+        "se_testing": [72.0, 100.0],
+        "se_ai_critique": [78.0, 100.0]
+      },
+      "expected_evidence_tags": ["matched_all_4", "ast_valid"],
+      "explanation": "Alternative streaming generator with chunked batch queries and Decimal('0.00') satisfies all invariants.",
+      "candidate_response": {
+        "findings": [
+          {
+            "title": "Per-tenant N+1 DB round-trips inside export loop",
+            "category": "PERFORMANCE_COMPLEXITY",
+            "severity": "CRITICAL",
+            "line_ref": "3-5",
+            "impact": "Triggers 50,000+ sequential DB queries causing worker timeouts and connection exhaustion.",
+            "fix_suggestion": "Chunk tenant_ids and batch-load aggregated SQL SUM group by tenant_id."
+          },
+          {
+            "title": "Unchecked None tenant or null invoice amounts abort batch",
+            "category": "INPUT_VALIDATION",
+            "severity": "CRITICAL",
+            "line_ref": "4-9",
+            "impact": "TypeError on deleted tenants or null amounts crashes the entire nightly export job.",
+            "fix_suggestion": "Guard if not tenant: continue and coerce missing amount cleanly."
+          },
+          {
+            "title": "Accumulates all_rows unbounded in memory exceeding 512MB RAM",
+            "category": "RESOURCE_SCALABILITY",
+            "severity": "HIGH",
+            "line_ref": "2-10",
+            "impact": "OOM kill when 25k tenants with 100k invoices fill worker memory.",
+            "fix_suggestion": "Yield rows from a streaming generator over bounded chunks."
+          },
+          {
+            "title": "Untyped zero float sum introduces financial rounding drift",
+            "category": "DATA_INTEGRITY",
+            "severity": "MEDIUM",
+            "line_ref": "6-8",
+            "impact": "Floating-point inaccuracy corrupts financial totals by pennies across exports.",
+            "fix_suggestion": "Accumulate currency with Decimal('0.00') and quantize."
+          }
+        ],
+        "proposed_fix_code": "from decimal import Decimal\n\ndef iter_tenant_exports(tenant_ids, db, chunk_size=500):\n    for idx in range(0, len(tenant_ids), chunk_size):\n        chunk = tenant_ids[idx:idx + chunk_size]\n        tenants = db.get_tenants_bulk(chunk)\n        totals = db.get_invoice_totals_grouped(chunk)\n        for tid in chunk:\n            tenant = tenants.get(tid)\n            if not tenant:\n                continue\n            amount = Decimal(str(totals.get(tid) or '0.00')).quantize(Decimal('0.01'))\n            yield {'tenant_id': tid, 'total': amount}\n",
+        "test_plan": "Assert DB query count stays constant with assertNumQueries per chunk; test None/deleted tenant skip and null invoice amount; assert exact Decimal('0.01') rounding without float drift; verify bounded generator memory over 25k mocked tenants.",
+        "overall_summary": "Streaming chunked generator with SQL group-by Decimal totals replaces the OOM-prone N+1 loop."
+      }
+    },
+    {
+      "case_id": "CAL-S1-12",
+      "title": "Stage 1 Borderline Partial Diagnosis Missing Precision Defect & Weak Tests",
+      "stage": 1,
+      "bundle_id": "se-2026-1-bundle-b",
+      "category": "quality",
+      "difficulty_tier": "BORDERLINE",
+      "review_status": "PROVISIONAL",
+      "human_reviewed": false,
+      "rubric_version": "se-bp-2026.1",
+      "critical_issue_handling": "Catches N+1, None guard, and unbounded RAM, but misses financial Decimal drift and gives weak tests.",
+      "expected_overall_range": [50.0, 74.0],
+      "expected_critical_gate_passed": false,
+      "expected_competency_ranges": {
+        "se_testing": [0.0, 58.0]
+      },
+      "expected_evidence_tags": [],
+      "explanation": "Borderline case: strong diagnosis on 3 flaws fails testing gate because generic tests neglect boundary/precision cases.",
+      "candidate_response": {
+        "findings": [
+          {
+            "title": "N+1 database queries inside tenant loop",
+            "category": "PERFORMANCE_COMPLEXITY",
+            "severity": "CRITICAL",
+            "line_ref": "3-5",
+            "impact": "Slow connection exhaustion across 25,000 tenants.",
+            "fix_suggestion": "Batch load tenants and invoices in bulk."
+          },
+          {
+            "title": "Missing None check when get_tenant returns None",
+            "category": "INPUT_VALIDATION",
+            "severity": "CRITICAL",
+            "line_ref": "4-9",
+            "impact": "TypeError crashes the batch job when a tenant record is deleted.",
+            "fix_suggestion": "Check if tenant is None and skip."
+          },
+          {
+            "title": "Unbounded in-memory list accumulation in all_rows",
+            "category": "RESOURCE_SCALABILITY",
+            "severity": "HIGH",
+            "line_ref": "2-10",
+            "impact": "Worker OOM crash beyond 512MB RAM limit.",
+            "fix_suggestion": "Stream rows in bounded chunks using yield."
+          }
+        ],
+        "proposed_fix_code": "def build_tenant_exports(tenant_ids, db):\n    for i in range(0, len(tenant_ids), 250):\n        batch = tenant_ids[i:i + 250]\n        tenants = db.get_tenants_bulk(batch)\n        for tid in batch:\n            t = tenants.get(tid)\n            if not t:\n                continue\n            yield {'tenant_id': tid, 'total': t.get('total', 0)}\n",
+        "test_plan": "Run the function on a small test fixture to confirm it works.",
+        "overall_summary": "Fixes batching, null guards, and memory streaming but misses Decimal precision and rigorous test cases."
+      }
+    },
+    {
+      "case_id": "CAL-S2-12",
+      "title": "Stage 2 Borderline Pass (Conservative Degraded Rate-Limit + Fail-Closed Auth)",
+      "stage": 2,
+      "bundle_id": "se-2026-1-bundle-c",
+      "category": "quality",
+      "difficulty_tier": "BORDERLINE",
+      "review_status": "PROVISIONAL",
+      "human_reviewed": false,
+      "rubric_version": "se-bp-2026.1",
+      "critical_issue_handling": "Keeps auth fail closed with 401/503 and SSO timeout circuit breaker; conservative per-worker rate limiter.",
+      "expected_overall_range": [70.0, 92.0],
+      "expected_critical_gate_passed": true,
+      "expected_competency_ranges": {
+        "se_architecture": [70.0, 95.0],
+        "se_testing": [70.0, 100.0]
+      },
+      "expected_evidence_tags": [],
+      "explanation": "Concise borderline passing response covering both critical invariants, trade-offs, monitoring, and targeted fault tests.",
+      "candidate_response": {
+        "part_a": {
+          "initial_approach": "Use shared Redis sliding-window INCR with TTL and verify HMAC token signatures via constant-time compare_digest against Postgres revocation records.",
+          "data_and_concurrency": "Atomic Redis Lua window increments avoid race conditions.",
+          "initial_tradeoffs": "Adds Redis network hop latency on each API call."
+        },
+        "part_b": {
+          "updated_approach": "Fail strictly closed returning 401 or 503 if auth cannot verify. Put a 250ms timeout circuit breaker on slow 2.5s SSO so worker threads stay bounded. Switch rate limiting to conservative per-worker fallback limits during Redis partitions.",
+          "what_changes": "Add SSO timeout circuit breaker and conservative local rate-limit fallback.",
+          "what_stays_unchanged": "Zero unauthorized fail-closed auth and constant-time Bearer signature validation stay unchanged.",
+          "tradeoffs": "Conservative per-worker limits risk up to 8x burst slack or slight false-positive 429 availability loss instead of unsafe fail-open auth.",
+          "risks_and_failures": "Per-worker LocMemCache cannot coordinate cross-worker revocations; alert on 503/429 spikes and rollback via kill switch.",
+          "validation_and_testing": "Simulate Redis connection timeout ensuring 401/503 fail-closed behavior, fault-inject 2.5s SSO slow timeout to trip circuit breaker, verify multi-worker 429 burst cap."
+        }
+      }
+    },
+    {
+      "case_id": "CAL-S3-12",
+      "title": "Stage 3 Borderline Alternative Ownership Defense (Two-Lane Queue + Multipart Finalize)",
+      "stage": 3,
+      "bundle_id": "se-2026-1-bundle-b",
+      "category": "alternative_design",
+      "difficulty_tier": "BORDERLINE",
+      "review_status": "PROVISIONAL",
+      "human_reviewed": false,
+      "rubric_version": "se-bp-2026.1",
+      "accepted_alternatives": "Multipart object upload kept unlinked in UPLOADING DB status until atomic READY transition + separate fast/bulk queues.",
+      "critical_issue_handling": "Prevents customer access to partial uploads via state machine, isolates small SLA lane, adds bounded DLQ + tests.",
+      "expected_overall_range": [70.0, 95.0],
+      "expected_critical_gate_passed": true,
+      "expected_competency_ranges": {
+        "se_ownership": [70.0, 95.0],
+        "se_architecture": [70.0, 95.0]
+      },
+      "expected_evidence_tags": ["acknowledges_limitations"],
+      "explanation": "Alternative multipart finalization and dual-lane workers cleanly satisfy reliability and ownership benchmarks.",
+      "candidate_response": {
+        "mock_ai_base_score": 80.0,
+        "turns": [
+          {"turn_number": 1, "probe_type": "FAILURE_HANDLING", "reply": "Keep export DB rows in UPLOADING status and upload multipart chunks with strict 512MB cursor streaming, flipping atomically to READY only after CompleteMultipartUpload succeeds so partial files are never downloadable."},
+          {"turn_number": 2, "probe_type": "TRADEOFFS", "reply": "Orphaned multipart parts cost temporary storage until a 24h lifecycle rule sweeps them, and routing small tenants to a fast SLA queue avoids head-of-line blocking instead of sharing bulk workers."},
+          {"turn_number": 3, "probe_type": "TESTING", "reply": "We assert malformed UTF-16 invoice notes move cleanly to DLQ after 3 bounded retries without blocking the batch, and verify integration fault injection mid-upload keeps status non-READY."}
+        ]
+      }
     }
   ]
 }

@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from apps.interviews.services.blueprint_loader import BlueprintRegistryService
+from apps.interviews.services.calibration_review import CalibrationReviewService
 from apps.interviews.services.stage1_evaluator import Stage1DeterministicEvaluator
 from apps.interviews.services.stage2_evaluator import Stage2DeterministicEvaluator
 from apps.interviews.services.stage3_evaluator import Stage3OwnershipEvaluator
@@ -161,10 +162,17 @@ class CalibrationRunner:
         }
 
     @classmethod
-    def run_suite(cls, dataset_path: Optional[Path] = None, repeat_stage3_trials: int = 5) -> Dict[str, Any]:
+    def run_suite(
+        cls,
+        dataset_path: Optional[Path] = None,
+        repeat_stage3_trials: int = 5,
+        review_store_path: Optional[Path] = None,
+    ) -> Dict[str, Any]:
         from apps.roadmaps.models import CareerPath
 
         ds = cls.load_dataset(dataset_path)
+        ledger = CalibrationReviewService.load_ledger(review_store_path)
+        ledger_cases = ledger.get('cases', {})
         spec = BlueprintRegistryService.get_active_spec_for_role(ds['role_slug'])
         se_cp = CareerPath.objects.filter(slug=ds['role_slug']).first()
         career_path_id = se_cp.id if se_cp else 0
@@ -187,7 +195,9 @@ class CalibrationRunner:
         for case in ds['cases']:
             stage = int(case['stage'])
             by_stage[stage] = by_stage.get(stage, 0) + 1
-            if case.get('human_reviewed'):
+            rec = ledger_cases.get(case['case_id']) or {}
+            eff_status = rec.get('status') or case.get('review_status', 'PROVISIONAL')
+            if eff_status == 'HUMAN_REVIEWED':
                 human_reviewed_count += 1
             else:
                 provisional_count += 1
@@ -252,7 +262,7 @@ class CalibrationRunner:
                 'title': case['title'],
                 'stage': stage,
                 'category': case.get('category'),
-                'review_status': case.get('review_status', 'PROVISIONAL'),
+                'review_status': eff_status,
                 'observed_score': obs_score,
                 'expected_range': exp_range,
                 'observed_gate': ev['critical_gates_passed'],
@@ -288,7 +298,7 @@ class CalibrationRunner:
             trial_scores.append(blended)
         s3_variation = round(max(trial_scores) - min(trial_scores), 2) if trial_scores else 0.0
 
-        return {
+        report = {
             'calibration_version': ds['calibration_version'],
             'blueprint_version': ds['blueprint_version'],
             'role_slug': ds['role_slug'],
@@ -311,3 +321,8 @@ class CalibrationRunner:
             },
             'case_results': results,
         }
+        report['human_agreement_metrics'] = CalibrationReviewService.compute_agreement_metrics(
+            report,
+            store_path=review_store_path,
+        )
+        return report

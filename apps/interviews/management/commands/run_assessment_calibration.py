@@ -26,9 +26,15 @@ class Command(BaseCommand):
             action='store_true',
             help='Exit non-zero if any calibration case falls outside its expected range or gate.',
         )
+        parser.add_argument(
+            '--review-store',
+            type=str,
+            default=None,
+            help='Optional path to a human review JSON ledger file.',
+        )
 
     def handle(self, *args, **options):
-        report = CalibrationRunner.run_suite()
+        report = CalibrationRunner.run_suite(review_store_path=options.get('review_store'))
 
         if options.get('json'):
             self.stdout.write(json.dumps(report, indent=2))
@@ -41,7 +47,7 @@ class Command(BaseCommand):
                 f"(S1={report['by_stage'][1]}, S2={report['by_stage'][2]}, S3={report['by_stage'][3]})"
             )
             self.stdout.write(
-                f"  Review Status: PROVISIONAL={report['provisional_fixtures']}, "
+                f"  Review Status: PROVISIONAL/UNFINALIZED={report['provisional_fixtures']}, "
                 f"HUMAN_REVIEWED={report['human_reviewed_fixtures']}"
             )
             self.stdout.write(
@@ -53,6 +59,14 @@ class Command(BaseCommand):
                 f"False Fails: {len(report['false_fails'])} | "
                 f"Critical Gate Mismatches: {report['critical_gate_mismatches']}"
             )
+            hm = report.get('human_agreement_metrics') or {}
+            self.stdout.write(
+                f"  Human Golden-Set Agreement: N={hm.get('n_human_reviewed', 0)}/{hm.get('target_golden_set_count', 25)} | "
+                f"MAE={hm.get('overall_mae')} (target<={hm.get('target_mae')}) | "
+                f"WithinTolerance={hm.get('agreement_within_tolerance_pct')}% ({hm.get('tolerance_definition')})"
+            )
+            if hm.get('small_sample_disclaimer'):
+                self.stdout.write(f"  Notice: {hm['small_sample_disclaimer']}")
             for lb in report['length_bias_checks']:
                 self.stdout.write(
                     f"  Length-Bias [{lb['concise_case']} vs {lb['verbose_case']}]: "

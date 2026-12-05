@@ -1,0 +1,203 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}Blind Review {{ case.case_id }} — CareerCatalyst{% endblock %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="{% static 'css/dashboard.css' %}?v=1.2">
+<link rel="stylesheet" href="{% static 'css/interviews.css' %}?v=2.0">
+{% endblock %}
+
+{% block navbar %}{% endblock %}
+{% block footer %}{% endblock %}
+{% block chatbot %}{% endblock %}
+
+{% block main_wrapper %}
+<div class="dash-shell">
+    {% include "core/partials/dashboard_sidebar.html" %}
+    <div class="dash-sidebar-overlay" id="sidebarOverlay" aria-hidden="true"></div>
+
+    <div class="dash-main">
+        <main class="dash-content">
+            <div class="readiness-header">
+                <div>
+                    <nav class="interview-breadcrumb" aria-label="Breadcrumb">
+                        <a href="{% url 'interviews:calibration_queue' %}">Calibration Queue</a>
+                        <i class="bi bi-chevron-right" aria-hidden="true"></i>
+                        <span aria-current="page">{{ case.case_id }}</span>
+                    </nav>
+                    <h1 class="interview-page-title mb-1">Blind Independent Review · {{ case.case_id }}</h1>
+                    <p class="interview-page-subtitle mb-0">
+                        {{ case.title }} · Stage {{ case.stage }} · Rubric {{ case.rubric_version }} ·
+                        Status: <strong>{{ review_state.status }}</strong> ({{ review_state.review_count }}/2 reviews)
+                    </p>
+                </div>
+                <div>
+                    <a href="{% url 'interviews:calibration_queue' %}" class="dash-btn dash-btn-outline dash-btn-sm">Back to Queue</a>
+                </div>
+            </div>
+
+            <div class="alert alert-info mb-3">
+                <strong>Anti-Anchoring Blind Mode:</strong> Automated evaluator scores and other reviewers' scores are concealed prior to your independent submission.
+            </div>
+
+            {% if messages %}
+            <div class="mb-3">
+                {% for msg in messages %}
+                <div class="alert alert-{{ msg.tags|default:'info' }} mb-2">{{ msg }}</div>
+                {% endfor %}
+            </div>
+            {% endif %}
+
+            {% if error_msg %}
+            <div class="alert alert-danger mb-3">{{ error_msg }}</div>
+            {% endif %}
+
+            <div class="row g-3">
+                <!-- Left: Task Snapshot + Candidate Response -->
+                <div class="col-lg-7">
+                    <div class="readiness-surface-card p-3 mb-3">
+                        <h2 class="h6 fw-bold mb-2">Task Prompt &amp; Engineering Context</h2>
+                        {% if case.stage == 1 %}
+                        <p class="mb-2">{{ task_snapshot.scenario }}</p>
+                        <pre class="bg-dark text-light p-3 rounded small overflow-auto">{{ task_snapshot.artifact_code }}</pre>
+                        {% elif case.stage == 2 %}
+                        <p class="mb-2"><strong>Part A:</strong> {{ task_snapshot.part_a.prompt }}</p>
+                        <p class="mb-2"><strong>Part B Pivot:</strong> {{ task_snapshot.part_b_twist.prompt }}</p>
+                        {% else %}
+                        <p class="mb-2">{{ task_snapshot.scenario_context }}</p>
+                        <p class="mb-0 small text-muted">Initial Question: {{ task_snapshot.initial_question }}</p>
+                        {% endif %}
+                    </div>
+
+                    <div class="readiness-surface-card p-3 mb-3">
+                        <h2 class="h6 fw-bold mb-2">Synthetic Candidate Response</h2>
+                        {% if case.stage == 1 %}
+                            {% for f in case.candidate_response.findings %}
+                            <div class="border rounded p-2 mb-2">
+                                <div><strong>{{ f.title }}</strong> <span class="badge bg-secondary">{{ f.severity }}</span> <span class="small text-muted">Line {{ f.line_ref }}</span></div>
+                                <div class="small mt-1"><strong>Impact:</strong> {{ f.impact }}</div>
+                                <div class="small"><strong>Fix:</strong> {{ f.fix_suggestion }}</div>
+                            </div>
+                            {% empty %}
+                            <div class="text-muted small mb-2">No structured defect findings submitted.</div>
+                            {% endfor %}
+                            {% if case.candidate_response.proposed_fix_code %}
+                            <div class="small fw-semibold mt-2">Proposed Fix Code:</div>
+                            <pre class="bg-light p-2 rounded small overflow-auto">{{ case.candidate_response.proposed_fix_code }}</pre>
+                            {% endif %}
+                            <div class="small mt-2"><strong>Test Plan:</strong> {{ case.candidate_response.test_plan }}</div>
+                            <div class="small mt-1"><strong>Overall Summary:</strong> {{ case.candidate_response.overall_summary }}</div>
+                        {% elif case.stage == 2 %}
+                            <div class="small mb-2"><strong>Part A Approach:</strong> {{ case.candidate_response.part_a.initial_approach }}</div>
+                            <div class="small mb-2"><strong>Part B Updated Approach:</strong> {{ case.candidate_response.part_b.updated_approach }}</div>
+                            <div class="small mb-2"><strong>Changes:</strong> {{ case.candidate_response.part_b.what_changes }}</div>
+                            <div class="small mb-2"><strong>Unchanged:</strong> {{ case.candidate_response.part_b.what_stays_unchanged }}</div>
+                            <div class="small mb-2"><strong>Trade-offs:</strong> {{ case.candidate_response.part_b.tradeoffs }}</div>
+                            <div class="small mb-2"><strong>Risks:</strong> {{ case.candidate_response.part_b.risks_and_failures }}</div>
+                            <div class="small"><strong>Validation &amp; Tests:</strong> {{ case.candidate_response.part_b.validation_and_testing }}</div>
+                        {% else %}
+                            {% if case.candidate_response.simulate_outage %}
+                            <div class="alert alert-warning py-2 small">Outage Resilience Fixture (Provider outage during final Stage 3 evaluation).</div>
+                            {% endif %}
+                            {% for t in case.candidate_response.turns %}
+                            <div class="border rounded p-2 mb-2">
+                                <div class="small fw-semibold">Turn {{ t.turn_number }} · {{ t.probe_type }}</div>
+                                <div class="small mt-1">{{ t.reply }}</div>
+                            </div>
+                            {% endfor %}
+                        {% endif %}
+                    </div>
+                </div>
+
+                <!-- Right: Rubric Descriptors & Scoring Form -->
+                <div class="col-lg-5">
+                    {% if review_state.already_reviewed_by_user %}
+                    <div class="readiness-surface-card p-3">
+                        <h2 class="h6 fw-bold mb-2">Your Recorded Independent Review</h2>
+                        <p class="small mb-1"><strong>Overall Score:</strong> {{ review_state.my_review.overall_score }}</p>
+                        <p class="small mb-1"><strong>Critical Gate Passed:</strong> {{ review_state.my_review.critical_gate_passed }}</p>
+                        <p class="small mb-1"><strong>Confidence:</strong> {{ review_state.my_review.confidence }}</p>
+                        <p class="small mb-2"><strong>Justification:</strong> {{ review_state.my_review.justification }}</p>
+                        {% if review_state.can_view_comparison %}
+                        <hr>
+                        <a href="{% url 'interviews:calibration_adjudicate_case' case.case_id %}" class="dash-btn dash-btn-primary dash-btn-sm">
+                            Open Adjudication &amp; Evaluator Comparison
+                        </a>
+                        {% else %}
+                        <div class="alert alert-secondary small mb-0">
+                            Waiting for second independent staff reviewer before peer/evaluator comparison is unlocked.
+                        </div>
+                        {% endif %}
+                    </div>
+                    {% else %}
+                    <form method="post" class="readiness-surface-card p-3">
+                        {% csrf_token %}
+                        <h2 class="h6 fw-bold mb-3">Independent Human Scoring Rubric</h2>
+
+                        {% if is_outage_fixture %}
+                        <input type="hidden" name="is_outage_case" value="on">
+                        <div class="alert alert-secondary small">Outage resilience fixture: confirm zero false penalty expectation below.</div>
+                        {% else %}
+                            {% for rc in rubric_cards %}
+                            <div class="mb-3 pb-2 border-bottom">
+                                <label for="id_comp_{{ rc.code }}" class="form-label small fw-bold mb-1">
+                                    {{ rc.name }} ({{ rc.code }}) · Weight {{ rc.weight }}
+                                    {% if rc.is_critical %}<span class="badge bg-danger-subtle text-danger-emphasis">Critical >= {{ rc.critical_floor }}</span>{% endif %}
+                                </label>
+                                <input id="id_comp_{{ rc.code }}" type="number" step="0.5" min="0" max="100" required
+                                       name="comp_{{ rc.code }}" class="form-control form-control-sm mb-1" placeholder="0 - 100">
+                                {% if rc.rubric_bands %}
+                                <div class="text-muted" style="font-size: 0.72rem;">
+                                    75-band: {{ rc.rubric_bands.75|default:"" }}
+                                </div>
+                                {% endif %}
+                            </div>
+                            {% endfor %}
+
+                            <div class="row g-2 mb-3">
+                                <div class="col-6">
+                                    <label for="id_overall_score" class="form-label small fw-bold">Overall Score (optional auto-calc)</label>
+                                    <input id="id_overall_score" type="number" step="0.5" min="0" max="100" name="overall_score" class="form-control form-control-sm" placeholder="Auto-weighted if blank">
+                                </div>
+                                <div class="col-6">
+                                    <label for="id_critical_gate" class="form-label small fw-bold">Critical Gate Judgment</label>
+                                    <select id="id_critical_gate" name="critical_gate_passed" class="form-select form-select-sm" required>
+                                        <option value="">Select...</option>
+                                        <option value="pass">PASS</option>
+                                        <option value="fail">FAIL</option>
+                                    </select>
+                                </div>
+                            </div>
+                        {% endif %}
+
+                        <div class="form-check mb-2">
+                            <input class="form-check-input" type="checkbox" name="accepted_alternative" id="id_accepted_alt">
+                            <label class="form-check-label small fw-medium" for="id_accepted_alt">
+                                Valid alternative engineering design present
+                            </label>
+                        </div>
+                        <div class="mb-2">
+                            <label for="id_alt_notes" class="form-label small">Alternative Design Note (required if checked)</label>
+                            <textarea id="id_alt_notes" name="alternative_notes" rows="2" class="form-control form-control-sm"></textarea>
+                        </div>
+
+                        <div class="mb-2">
+                            <label for="id_confidence" class="form-label small fw-bold">Reviewer Confidence (0.0 – 1.0)</label>
+                            <input id="id_confidence" type="number" step="0.05" min="0" max="1" name="confidence" value="0.85" required class="form-control form-control-sm">
+                        </div>
+
+                        <div class="mb-3">
+                            <label for="id_justification" class="form-label small fw-bold">Technical Justification (min 15 chars)</label>
+                            <textarea id="id_justification" name="justification" rows="3" required class="form-control form-control-sm" placeholder="Cite concrete defects, trade-offs, invariants, and test gaps..."></textarea>
+                        </div>
+
+                        <button type="submit" class="dash-btn dash-btn-primary w-100">Submit Blind Review</button>
+                    </form>
+                    {% endif %}
+                </div>
+            </div>
+        </main>
+    </div>
+</div>
+{% endblock %}

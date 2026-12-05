@@ -23,9 +23,9 @@ from apps.interviews.models import AIUsageLog, AssessmentSession
 
 
 FAST_GROQ_MODELS = [
-    "llama-3.1-8b-instant",
     "openai/gpt-oss-20b",
-    "llama-3.3-70b-versatile",
+    "qwen/qwen3.8-27b",
+    "openai/gpt-oss-120b",
 ]
 REASONING_GROQ_MODELS = GROQ_CANDIDATE_MODELS  # Prioritizes configured Groq models + llama-3.3-70b-versatile
 GEMINI_FALLBACK_MODEL = "gemini-1.5-flash"
@@ -193,6 +193,11 @@ class AssessmentAIService:
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
         }
+        effective_max_tokens = int(max_tokens)
+        if model_name.startswith(("openai/gpt-oss", "qwen/")):
+            # Reasoning models share completion budget with chain-of-thought tokens
+            effective_max_tokens = max(effective_max_tokens, 2048)
+
         payload = {
             "model": model_name,
             "messages": [
@@ -200,7 +205,7 @@ class AssessmentAIService:
                 {"role": "user", "content": user_prompt},
             ],
             "temperature": temperature,
-            "max_tokens": max_tokens,
+            "max_tokens": effective_max_tokens,
             "response_format": {"type": "json_object"},
         }
         resp = requests.post(url, headers=headers, json=payload, timeout=timeout)
@@ -209,7 +214,8 @@ class AssessmentAIService:
 
         body = resp.json()
         raw_content = body["choices"][0]["message"]["content"]
-        parsed = json.loads(raw_content)
+        cleaned = re.sub(r'^\s*<think>.*?</think>\s*', '', str(raw_content or ''), flags=re.DOTALL).strip()
+        parsed = json.loads(cleaned)
         usage = body.get("usage", {})
         return parsed, {
             "prompt_tokens": int(usage.get("prompt_tokens", 0) or 0),

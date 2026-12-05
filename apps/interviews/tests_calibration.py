@@ -54,10 +54,10 @@ class CalibrationFrameworkAndFairnessTests(TestCase):
 
         report = CalibrationRunner.run_suite()
 
-        self.assertEqual(report['total_cases'], 32)
-        self.assertEqual(report['by_stage'], {1: 10, 2: 11, 3: 11})
+        self.assertGreaterEqual(report['total_cases'], 36)
+        self.assertEqual(report['by_stage'], {1: 12, 2: 12, 3: 12})
         # Strictly PROVISIONAL until human subject-matter review occurs
-        self.assertEqual(report['provisional_fixtures'], 32)
+        self.assertEqual(report['provisional_fixtures'], report['total_cases'])
         self.assertEqual(report['human_reviewed_fixtures'], 0)
 
         self.assertEqual(

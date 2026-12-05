@@ -4,6 +4,7 @@ from . import views_readiness
 from . import views_stage1
 from . import views_stage2
 from . import views_stage3
+from . import views_calibration
 
 app_name = 'interviews'
 
@@ -32,6 +33,12 @@ urlpatterns = [
     path('readiness/practice/<uuid:session_uuid>/stage-3/abandon/', views_stage3.stage3_abandon, name='stage3_abandon'),
     path('readiness/practice/<uuid:session_uuid>/stage-3/result/', views_stage3.stage3_result, name='stage3_result'),
     path('readiness/history/', views_readiness.PracticeHistoryView.as_view(), name='readiness_history'),
+
+    # Internal Staff-Only Calibration Review & Agreement Routes (RBAC: is_staff=True -> 403 otherwise)
+    path('readiness/internal/calibration/', views_calibration.calibration_queue_view, name='calibration_queue'),
+    path('readiness/internal/calibration/case/<str:case_id>/review/', views_calibration.calibration_review_case_view, name='calibration_review_case'),
+    path('readiness/internal/calibration/case/<str:case_id>/adjudicate/', views_calibration.calibration_adjudicate_case_view, name='calibration_adjudicate_case'),
+    path('readiness/internal/calibration/report/', views_calibration.calibration_agreement_report_view, name='calibration_agreement_report'),
     
     # Quiz routes
     path('quiz/<slug:slug>/start/', views.start_quiz, name='start_quiz'),

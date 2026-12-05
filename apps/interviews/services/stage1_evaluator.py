@@ -352,10 +352,8 @@ class Stage1DeterministicEvaluator:
             diagnosis_score = min(diagnosis_score, 54.0)
 
         # 3. Testing & Edge-Case Rigor (se_testing)
-        combined_test_text = (
-            f"{test_plan}\n"
-            + " ".join(str(f.get('fix_suggestion', '')) for f in raw_findings if isinstance(f, dict))
-        ).lower()
+        # Score strictly on test_plan so code-fix suggestions cannot masquerade as verification tests
+        combined_test_text = test_plan.lower()
         test_matched: List[str] = []
         test_missed: List[str] = []
         if cls._is_low_entropy_or_echo(test_plan, artifact_code, prompt_sources=prompt_sources) and len(test_plan.strip()) > 0:
