@@ -554,6 +554,10 @@ class Stage3OwnershipEvaluator:
             s_lock = AssessmentSession.objects.select_for_update().get(session_uuid=session_uuid)
             if s_lock.status == 'EVALUATED' and hasattr(s_lock, 'evaluation_result'):
                 return {'status': 'EVALUATED', 'evaluation': s_lock.evaluation_result}
+            if s_lock.user_id != user.id:
+                raise PermissionDenied("You do not have permission to access this session.")
+            if s_lock.status not in {'STAGE_3', 'SUBMITTED', 'EVALUATING', 'PENDING_EVALUATION'}:
+                raise InvalidStateTransitionError(f"Cannot evaluate from status '{s_lock.status}'.")
 
             if s_lock.status == 'STAGE_3':
                 AssessmentSessionService.lock_and_advance_stage(

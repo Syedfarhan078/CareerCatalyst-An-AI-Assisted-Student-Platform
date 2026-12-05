@@ -521,6 +521,12 @@ class CertificationEvaluationService:
                         credential_tier='CAREER_READINESS',
                     ).first()
                     return {'status': 'EVALUATED', 'evaluation': s_lock.evaluation_result, 'certificate': cert}
+                if s_lock.user_id != user.id:
+                    raise PermissionDenied("You do not have permission to evaluate this session.")
+                if s_lock.status not in {'STAGE_3', 'SUBMITTED', 'EVALUATING', 'PENDING_EVALUATION'}:
+                    raise InvalidStateTransitionError(
+                        f"Cannot finalize evaluation from status '{s_lock.status}'."
+                    )
 
                 if s_lock.status == 'STAGE_3':
                     AssessmentSessionService.lock_and_advance_stage(
@@ -704,7 +710,11 @@ class CertificationEvaluationService:
 
                 return {'status': 'EVALUATED', 'evaluation': eval_record, 'certificate': cert}
         except (ValidationNotApprovedError, InvalidStateTransitionError, EligibilityError):
-            AssessmentSessionService.mark_pending_evaluation(session_uuid)
+            if AssessmentSession.objects.filter(
+                session_uuid=session_uuid,
+                status__in={'SUBMITTED', 'EVALUATING'},
+            ).exists():
+                AssessmentSessionService.mark_pending_evaluation(session_uuid)
             raise
 
 

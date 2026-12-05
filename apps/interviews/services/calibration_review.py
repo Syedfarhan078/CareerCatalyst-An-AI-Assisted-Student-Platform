@@ -8,10 +8,12 @@ disagreements instead of silently averaging, and records an append-only audit lo
 """
 
 from contextlib import contextmanager
+import errno
 import json
 import os
 import tempfile
 import threading
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -44,8 +46,8 @@ _LOCAL_LOCK_DEPTH = threading.local()
 
 
 @contextmanager
-def _cross_process_store_lock(target_path: Path):
-    """Coordinates file access safely across threads (re-entrant) and Gunicorn workers."""
+def _cross_process_store_lock(target_path: Path, timeout_seconds: float = 30.0):
+    """Coordinates file access safely across threads (re-entrant) and OS processes."""
     lock_path = Path(str(target_path) + '.lock')
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     with _STORE_LOCK:
@@ -57,33 +59,57 @@ def _cross_process_store_lock(target_path: Path):
         current_depth = depths.get(key, 0)
         depths[key] = current_depth + 1
         fh = None
-        if current_depth == 0:
-            fh = open(lock_path, 'a+b')
-            try:
-                if os.name == 'nt':
-                    import msvcrt
-                    fh.seek(0)
-                    msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
-                else:
-                    import fcntl
-                    fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
-            except OSError:
-                pass
+        locked = False
         try:
+            if current_depth == 0:
+                fh = open(lock_path, 'a+b')
+                fh.seek(0, os.SEEK_END)
+                if fh.tell() == 0:
+                    try:
+                        fh.write(b'\x00')
+                        fh.flush()
+                    except OSError:
+                        pass
+                deadline = time.monotonic() + float(timeout_seconds)
+                retryable = {
+                    getattr(errno, name)
+                    for name in ('EACCES', 'EAGAIN', 'EWOULDBLOCK', 'EDEADLK')
+                    if hasattr(errno, name)
+                }
+                while True:
+                    try:
+                        if os.name == 'nt':
+                            import msvcrt
+                            fh.seek(0)
+                            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                        else:
+                            import fcntl
+                            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        locked = True
+                        break
+                    except OSError as exc:
+                        if exc.errno not in retryable and getattr(exc, 'winerror', None) not in {33, 36}:
+                            raise
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError(
+                                f"Timed out waiting for cross-process lock on '{lock_path}'."
+                            ) from exc
+                        time.sleep(0.01)
             yield
         finally:
             depths[key] = max(0, depths.get(key, 1) - 1)
             if fh is not None:
-                try:
-                    if os.name == 'nt':
-                        import msvcrt
-                        fh.seek(0)
-                        msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
-                    else:
-                        import fcntl
-                        fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
-                except OSError:
-                    pass
+                if locked:
+                    try:
+                        if os.name == 'nt':
+                            import msvcrt
+                            fh.seek(0)
+                            msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+                        else:
+                            import fcntl
+                            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                    except OSError:
+                        pass
                 fh.close()
 
 
@@ -528,6 +554,8 @@ class CalibrationReviewService:
             rec = ledger['cases'].get(case_id)
             if not rec or len(rec.get('independent_reviews', [])) < 2:
                 raise ValidationError("Adjudication requires 2 independent reviews first.")
+            if rec.get('adjudication') is not None or rec.get('status') == 'HUMAN_REVIEWED':
+                raise ValidationError("Case has already been adjudicated or finalized.")
 
             prior_reviewer_ids = {int(r['reviewer_user_id']) for r in rec['independent_reviews']}
             now_iso = timezone.now().isoformat()
